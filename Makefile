@@ -23,7 +23,8 @@ TEST_PACKAGES = ./internal/orchestrator/store \
 	./internal/orchestrator/infra/migrations \
 	./internal/orchestrator/infra/query \
 	./internal/orchestrator/api/handler \
-	./internal/orchestrator/api/utils
+	./internal/orchestrator/api/utils \
+	./internal/orchestrator/infra/discovery
 
 init: ## Install utility tools for development lifecycle
 	go install github.com/evilmartians/lefthook@latest
