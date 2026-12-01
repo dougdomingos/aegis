@@ -17,6 +17,9 @@ const (
 	queryDeleteRuleByID = "DELETE FROM rules WHERE id = ?"
 	queryColumnsRule    = "SELECT id, policy_id, type, value, protocol, port, created_at FROM rules"
 
+	queryDeleteDerivedOnValueChange   = "DELETE FROM derived_rules WHERE rule_id = ? AND (SELECT value FROM rules WHERE id = ?) <> ?"
+	queryDeleteDiscoveryOnValueChange = "DELETE FROM rule_discoveries WHERE rule_id = ? AND (SELECT value FROM rules WHERE id = ?) <> ?"
+
 	queryBumpPolicyVersion       = "UPDATE policies SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
 	queryBumpPolicyVersionByRule = "UPDATE policies SET version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = (SELECT policy_id FROM rules WHERE id = ?)"
 	queryCountRulesByPolicy      = "SELECT COUNT(*) FROM rules WHERE policy_id = ?"
@@ -117,6 +120,12 @@ func (store *RuleStore) Update(ctx context.Context, rule domain.Rule) (*domain.R
 	}
 
 	err := store.executor.WithTx(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{queryDeleteDerivedOnValueChange, queryDeleteDiscoveryOnValueChange} {
+			if _, err := tx.ExecContext(ctx, stmt, rule.ID, rule.ID, rule.Value); err != nil {
+				return fmt.Errorf("failed to reset derived state of rule %d: %w", rule.ID, err)
+			}
+		}
+
 		result, err := tx.ExecContext(
 			ctx,
 			queryUpdateRuleByID,

@@ -731,6 +731,149 @@ func TestPropagationService_RevokeMachines_WithPolicy_RecordsPolicyMetadata(t *t
 }
 
 // ============================================================================
+// Derived rules in snapshots
+// ============================================================================
+
+func TestPropagationService_BuildMessage_WithWhitelistAndDerivedRules_AppendsDomainRules(t *testing.T) {
+	fixture := arrangePropagationServiceTest(t)
+	derived := fixture.attachDerived()
+	machine, policy := fixture.completeMachine("10.0.0.1")
+	teacher := fixture.addDomainRule(policy.ID, "site.test")
+	fixture.seedDerived(derived, policy.ID, teacher.ID, "cdn.example.com")
+	sender := fixture.register(machine.ID)
+	fixture.start()
+	fixture.service.NotifyMachine(fixture.ctx, machine.ID)
+
+	message := waitForSend(t, sender.sent)
+
+	last := message.Rules[len(message.Rules)-1]
+	if last.Type != "DOMAIN" || last.Value != "cdn.example.com" {
+		t.Errorf("last rule = %+v, want DOMAIN cdn.example.com", last)
+	}
+	if !hasRuleValue(message.Rules, "site.test") {
+		t.Errorf("Rules = %+v, want the teacher rule kept", message.Rules)
+	}
+}
+
+func TestPropagationService_BuildMessage_WithExcludedDerivedRule_OmitsIt(t *testing.T) {
+	fixture := arrangePropagationServiceTest(t)
+	derived := fixture.attachDerived()
+	machine, policy := fixture.completeMachine("10.0.0.1")
+	teacher := fixture.addDomainRule(policy.ID, "site.test")
+	fixture.seedDerived(derived, policy.ID, teacher.ID, "cdn.example.com", "img.example.com")
+	row, err := derived.ListByRule(fixture.ctx, teacher.ID)
+	if err != nil || len(row) == 0 {
+		t.Fatalf("ListByRule() = %v, %v, want rows", row, err)
+	}
+	for _, candidate := range row {
+		if candidate.Value == "cdn.example.com" {
+			if err := derived.Exclude(fixture.ctx, candidate.ID); err != nil {
+				t.Fatalf("Exclude() = %v, want nil", err)
+			}
+		}
+	}
+	sender := fixture.register(machine.ID)
+	fixture.start()
+	fixture.service.NotifyMachine(fixture.ctx, machine.ID)
+
+	message := waitForSend(t, sender.sent)
+
+	if hasRuleValue(message.Rules, "cdn.example.com") {
+		t.Errorf("Rules = %+v, want the excluded value omitted", message.Rules)
+	}
+	if !hasRuleValue(message.Rules, "img.example.com") {
+		t.Errorf("Rules = %+v, want the active derived value", message.Rules)
+	}
+}
+
+func TestPropagationService_BuildMessage_WithDerivedCoveredByTeacherRule_OmitsIt(t *testing.T) {
+	fixture := arrangePropagationServiceTest(t)
+	derived := fixture.attachDerived()
+	machine, policy := fixture.completeMachine("10.0.0.1")
+	parent := fixture.addDomainRule(policy.ID, "site.test")
+	fixture.addDomainRule(policy.ID, "example.com")
+	fixture.seedDerived(derived, policy.ID, parent.ID, "cdn.example.com")
+	sender := fixture.register(machine.ID)
+	fixture.start()
+	fixture.service.NotifyMachine(fixture.ctx, machine.ID)
+
+	message := waitForSend(t, sender.sent)
+
+	if hasRuleValue(message.Rules, "cdn.example.com") {
+		t.Errorf("Rules = %+v, want the covered value omitted", message.Rules)
+	}
+}
+
+func TestPropagationService_BuildMessage_WithDuplicateDerivedAcrossRules_SendsOnce(t *testing.T) {
+	fixture := arrangePropagationServiceTest(t)
+	derived := fixture.attachDerived()
+	machine, policy := fixture.completeMachine("10.0.0.1")
+	first := fixture.addDomainRule(policy.ID, "site.test")
+	second := fixture.addDomainRule(policy.ID, "other.test")
+	fixture.seedDerived(derived, policy.ID, first.ID, "cdn.example.com")
+	fixture.seedDerived(derived, policy.ID, second.ID, "cdn.example.com")
+	sender := fixture.register(machine.ID)
+	fixture.start()
+	fixture.service.NotifyMachine(fixture.ctx, machine.ID)
+
+	message := waitForSend(t, sender.sent)
+
+	count := 0
+	for _, rule := range message.Rules {
+		if rule.Value == "cdn.example.com" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("cdn.example.com count = %d, want 1 (Rules = %+v)", count, message.Rules)
+	}
+}
+
+func TestPropagationService_BuildMessage_WithBlacklistPolicy_IgnoresDerived(t *testing.T) {
+	fixture := arrangePropagationServiceTest(t)
+	derived := fixture.attachDerived()
+	machine := fixture.addMachine("10.0.0.1")
+	group := fixture.addGroup("group-black")
+	policy, err := fixture.policies.Create(fixture.ctx, "black", domain.BlacklistPolicyType)
+	if err != nil {
+		t.Fatalf("Create() = %v, want nil", err)
+	}
+	fixture.linkPolicy(group, policy)
+	fixture.linkMachine(machine, group)
+	teacher := fixture.addDomainRule(policy.ID, "site.test")
+	fixture.seedDerived(derived, policy.ID, teacher.ID, "cdn.example.com")
+	sender := fixture.register(machine.ID)
+	fixture.start()
+	fixture.service.NotifyMachine(fixture.ctx, machine.ID)
+
+	message := waitForSend(t, sender.sent)
+
+	if hasRuleValue(message.Rules, "cdn.example.com") {
+		t.Errorf("Rules = %+v, want derived rules ignored for a blacklist", message.Rules)
+	}
+}
+
+func TestPropagationService_BuildMessage_WithNoTeacherRules_Revokes(t *testing.T) {
+	fixture := arrangePropagationServiceTest(t)
+	derived := fixture.attachDerived()
+	machine := fixture.addMachine("10.0.0.1")
+	group := fixture.addGroup("group-empty")
+	policy := fixture.addPolicy("empty")
+	fixture.linkPolicy(group, policy)
+	fixture.linkMachine(machine, group)
+	fixture.seedDerived(derived, policy.ID, 999, "cdn.example.com")
+	sender := fixture.register(machine.ID)
+	fixture.start()
+	fixture.service.NotifyMachine(fixture.ctx, machine.ID)
+
+	message := waitForSend(t, sender.sent)
+
+	if message.Kind != propagation.KindRevoke {
+		t.Errorf("Kind = %q, want %q", message.Kind, propagation.KindRevoke)
+	}
+}
+
+// ============================================================================
 // Fixtures and helpers
 // ============================================================================
 
@@ -1010,4 +1153,56 @@ func assertMetricCalls(t *testing.T, got, want []MetricCall) {
 			t.Errorf("metric call %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
+}
+
+// attachDerived wires a fresh derived rule store into the service.
+func (fixture *propagationFixture) attachDerived() *MockDerivedRuleStore {
+	derived := NewMockDerivedRuleStore()
+	fixture.service.SetDerivedRules(derived)
+
+	return derived
+}
+
+// addDomainRule appends a domain rule to the policy and returns it.
+func (fixture *propagationFixture) addDomainRule(policyID int64, value string) *domain.Rule {
+	fixture.t.Helper()
+
+	rule, err := fixture.rules.Create(fixture.ctx, domain.Rule{PolicyID: policyID, Type: domain.DomainRuleType, Value: value})
+	if err != nil {
+		fixture.t.Fatalf("Create() = %v, want nil", err)
+	}
+
+	return rule
+}
+
+// seedDerived stores discovered values for a rule owned by the policy.
+func (fixture *propagationFixture) seedDerived(derived *MockDerivedRuleStore, policyID, ruleID int64, values ...string) {
+	fixture.t.Helper()
+
+	derived.PolicyOfRule[ruleID] = policyID
+	if _, err := derived.ReplaceForRule(fixture.ctx, ruleID, "", append(derivedValues(derived, ruleID), values...)); err != nil {
+		fixture.t.Fatalf("ReplaceForRule() = %v, want nil", err)
+	}
+}
+
+// derivedValues returns the values already stored for a rule.
+func derivedValues(derived *MockDerivedRuleStore, ruleID int64) []string {
+	rows, _ := derived.ListByRule(context.Background(), ruleID)
+	values := make([]string, 0, len(rows))
+	for _, row := range rows {
+		values = append(values, row.Value)
+	}
+
+	return values
+}
+
+// hasRuleValue reports whether any rule carries the value.
+func hasRuleValue(rules []propagation.Rule, value string) bool {
+	for _, rule := range rules {
+		if rule.Value == value {
+			return true
+		}
+	}
+
+	return false
 }

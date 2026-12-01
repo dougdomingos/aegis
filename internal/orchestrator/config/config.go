@@ -45,6 +45,42 @@ const (
 	// as CONNECTED after its last heartbeat, covering three consecutive beats of
 	// the default Sentinel heartbeat interval.
 	defaultStalenessGrace = "90s"
+
+	// envDiscoveryEnabled is the environment variable toggling whitelist
+	// resource discovery.
+	envDiscoveryEnabled = "AEGIS_DISCOVERY_ENABLED"
+
+	// envDiscoveryRefresh is the environment variable overriding the age after
+	// which a successful discovery is run again.
+	envDiscoveryRefresh = "AEGIS_DISCOVERY_REFRESH"
+
+	// envDiscoveryTick is the environment variable overriding the interval
+	// between scans for stale discoveries.
+	envDiscoveryTick = "AEGIS_DISCOVERY_TICK"
+
+	// envDiscoveryRetry is the environment variable overriding the age after
+	// which a failed discovery is run again.
+	envDiscoveryRetry = "AEGIS_DISCOVERY_RETRY"
+
+	// envDiscoveryChromePath is the environment variable holding the Chromium
+	// executable path used by discovery.
+	envDiscoveryChromePath = "AEGIS_DISCOVERY_CHROME_PATH"
+
+	// envDiscoveryAllowPrivate is the environment variable that lets discovery
+	// reach private addresses. It exists for the end-to-end suite only.
+	envDiscoveryAllowPrivate = "AEGIS_DISCOVERY_ALLOW_PRIVATE"
+
+	// defaultDiscoveryRefresh is the default age after which a successful
+	// discovery is run again.
+	defaultDiscoveryRefresh = "24h"
+
+	// defaultDiscoveryTick is the default interval between scans for stale
+	// discoveries.
+	defaultDiscoveryTick = "15m"
+
+	// defaultDiscoveryRetry is the default age after which a failed discovery
+	// is run again.
+	defaultDiscoveryRetry = "1h"
 )
 
 // Config holds the machine-related server configuration.
@@ -65,6 +101,27 @@ type Config struct {
 
 	// GRPCAddr is the address the gRPC propagation server binds to.
 	GRPCAddr string
+
+	// DiscoveryEnabled toggles whitelist resource discovery.
+	DiscoveryEnabled bool
+
+	// DiscoveryRefresh is the age after which a successful discovery is run
+	// again.
+	DiscoveryRefresh time.Duration
+
+	// DiscoveryTick is the interval between scans for stale discoveries.
+	DiscoveryTick time.Duration
+
+	// DiscoveryRetry is the age after which a failed discovery is run again.
+	DiscoveryRetry time.Duration
+
+	// DiscoveryChromePath is the Chromium executable path. Empty means
+	// auto-detect.
+	DiscoveryChromePath string
+
+	// DiscoveryAllowPrivate lets discovery reach private addresses. It is meant
+	// for the end-to-end suite only.
+	DiscoveryAllowPrivate bool
 }
 
 // Load reads the machine-related configuration from environment variables and
@@ -95,13 +152,80 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	discoveryEnabled, err := parseBool(envDiscoveryEnabled, os.Getenv(envDiscoveryEnabled), true)
+	if err != nil {
+		return nil, err
+	}
+
+	discoveryRefresh, err := parsePositiveDuration(envDiscoveryRefresh, os.Getenv(envDiscoveryRefresh), defaultDiscoveryRefresh)
+	if err != nil {
+		return nil, err
+	}
+
+	discoveryTick, err := parsePositiveDuration(envDiscoveryTick, os.Getenv(envDiscoveryTick), defaultDiscoveryTick)
+	if err != nil {
+		return nil, err
+	}
+
+	discoveryRetry, err := parsePositiveDuration(envDiscoveryRetry, os.Getenv(envDiscoveryRetry), defaultDiscoveryRetry)
+	if err != nil {
+		return nil, err
+	}
+
+	discoveryAllowPrivate, err := parseBool(envDiscoveryAllowPrivate, os.Getenv(envDiscoveryAllowPrivate), false)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
-		LabKey:         labKey,
-		SessionSecret:  sessionSecret,
-		SessionTTL:     sessionTTL,
-		StalenessGrace: stalenessGrace,
-		GRPCAddr:       grpcAddr,
+		LabKey:                labKey,
+		SessionSecret:         sessionSecret,
+		SessionTTL:            sessionTTL,
+		StalenessGrace:        stalenessGrace,
+		GRPCAddr:              grpcAddr,
+		DiscoveryEnabled:      discoveryEnabled,
+		DiscoveryRefresh:      discoveryRefresh,
+		DiscoveryTick:         discoveryTick,
+		DiscoveryRetry:        discoveryRetry,
+		DiscoveryChromePath:   strings.TrimSpace(os.Getenv(envDiscoveryChromePath)),
+		DiscoveryAllowPrivate: discoveryAllowPrivate,
 	}, nil
+}
+
+// parseBool parses a boolean environment variable, falling back to the
+// provided default when it is unset.
+func parseBool(name, raw string, fallback bool) (bool, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return fallback, nil
+	}
+
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("invalid %s value %q: %w", name, value, err)
+	}
+
+	return parsed, nil
+}
+
+// parsePositiveDuration parses a duration environment variable, falling back
+// to the provided default when it is unset. The duration must be positive.
+func parsePositiveDuration(name, raw, fallback string) (time.Duration, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		value = fallback
+	}
+
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s value %q: %w", name, value, err)
+	}
+
+	if duration <= 0 {
+		return 0, fmt.Errorf("invalid %s value %q: must be positive", name, value)
+	}
+
+	return duration, nil
 }
 
 // parseLabKey reads the shared lab key from the file at the provided path,

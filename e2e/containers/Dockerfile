@@ -17,7 +17,7 @@ RUN CGO_ENABLED=0 go build -o /out/aegis-orchestrator ./cmd/orchestrator \
 # the suite can inspect the ruleset and query the embedded resolver. It runs as
 # root: the Sentinel needs NET_ADMIN and a privileged DNS port.
 FROM alpine:3.22
-RUN apk add --no-cache nftables bind-tools \
+RUN apk add --no-cache nftables bind-tools chromium \
  && mkdir -p /home/nonroot
 COPY --from=build /out/aegis-orchestrator /usr/local/bin/aegis-orchestrator
 COPY --from=build /out/aegis-sentinel /usr/local/bin/aegis-sentinel

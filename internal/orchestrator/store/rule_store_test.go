@@ -526,6 +526,55 @@ func TestRuleStore_Update_WithInexistentID_ReturnsError(t *testing.T) {
 	}
 }
 
+func TestRuleStore_Update_WithChangedValue_RemovesDerivedRowsAndDiscovery(t *testing.T) {
+	ctx, stores := arrangeDerivedRuleStoreTest(t)
+	seedDerived(t, ctx, stores, "cdn.test", "x.test")
+	excludeDerived(t, ctx, stores, "cdn.test")
+	saveDiscovery(t, ctx, stores, domain.DiscoverySucceeded, nil, nil)
+	updatedRule := domain.NewDomainRule("other.test").WithPolicy(stores.policyID).Build()
+	updatedRule.ID = stores.ruleID
+
+	if _, err := stores.rules.Update(ctx, updatedRule); err != nil {
+		t.Fatalf("expected no errors, got %v", err)
+	}
+
+	if rows := listDerived(t, ctx, stores); len(rows) != 0 {
+		t.Errorf("expected derived rows to be deleted, got %d", len(rows))
+	}
+
+	discovery, err := stores.derived.GetDiscovery(ctx, stores.ruleID)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if discovery != nil {
+		t.Errorf("expected discovery to be deleted, got %+v", discovery)
+	}
+}
+
+func TestRuleStore_Update_WithSameValue_KeepsDerivedRows(t *testing.T) {
+	ctx, stores := arrangeDerivedRuleStoreTest(t)
+	seedDerived(t, ctx, stores, "cdn.test", "x.test")
+	saveDiscovery(t, ctx, stores, domain.DiscoverySucceeded, nil, nil)
+	updatedRule := domain.NewDomainRule("site.test").WithPolicy(stores.policyID).Build()
+	updatedRule.ID = stores.ruleID
+
+	if _, err := stores.rules.Update(ctx, updatedRule); err != nil {
+		t.Fatalf("expected no errors, got %v", err)
+	}
+
+	assertDerivedValues(t, listDerived(t, ctx, stores), "cdn.test", "x.test")
+
+	discovery, err := stores.derived.GetDiscovery(ctx, stores.ruleID)
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if discovery == nil {
+		t.Errorf("expected discovery to be kept")
+	}
+}
+
 // ============================================================================
 // Remove
 // ============================================================================

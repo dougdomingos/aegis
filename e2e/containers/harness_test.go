@@ -170,6 +170,9 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 		"AEGIS_SESSION_SECRET": sessionSecret,
 		"AEGIS_DB":             "/home/nonroot/aegis.db",
 		"AEGIS_GRPC_ADDR":      ":9090",
+		// Discovery is off by default, so no test but the discovery one
+		// starts Chromium; that test turns it back on.
+		"AEGIS_DISCOVERY_ENABLED": "false",
 	}
 	for _, opt := range opts {
 		for key, value := range opt.env {

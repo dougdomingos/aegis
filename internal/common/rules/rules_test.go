@@ -169,6 +169,30 @@ func TestRules_Validate_WithUnknownType_ReturnsErrInvalidRuleType(t *testing.T) 
 	}
 }
 
+func TestRules_CoversDomain_WithCases_ReturnsExpected(t *testing.T) {
+	testCases := map[string]struct {
+		ruleDomain string
+		host       string
+		want       bool
+	}{
+		"exact match":             {ruleDomain: "site.test", host: "site.test", want: true},
+		"subdomain":               {ruleDomain: "site.test", host: "a.b.site.test", want: true},
+		"case insensitive":        {ruleDomain: "site.test", host: "SITE.test", want: true},
+		"suffix without boundary": {ruleDomain: "site.test", host: "evilsite.test", want: false},
+		"parent domain":           {ruleDomain: "site.test", host: "test", want: false},
+		"suffix appended":         {ruleDomain: "site.test", host: "site.test.evil", want: false},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			got := rules.CoversDomain(tc.ruleDomain, tc.host)
+			if got != tc.want {
+				t.Errorf("CoversDomain(%q, %q) = %v, want %v", tc.ruleDomain, tc.host, got, tc.want)
+			}
+		})
+	}
+}
+
 // ptr returns a pointer to the provided value.
 func ptr[T any](v T) *T {
 	return &v

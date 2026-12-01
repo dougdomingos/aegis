@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"dougdomingos.com/aegis/internal/orchestrator/api/handler"
 	"dougdomingos.com/aegis/internal/orchestrator/api/middleware"
 	"dougdomingos.com/aegis/internal/orchestrator/config"
+	"dougdomingos.com/aegis/internal/orchestrator/infra/discovery"
 	"dougdomingos.com/aegis/internal/orchestrator/metrics"
 	"dougdomingos.com/aegis/internal/orchestrator/service"
 	"dougdomingos.com/aegis/internal/orchestrator/store"
@@ -38,6 +40,10 @@ type Runtime struct {
 	// Propagation is the service responsible for distributing rule packages to
 	// the Sentinels.
 	Propagation *service.PropagationService
+
+	// Discovery is the whitelist resource discovery service, or nil when
+	// discovery is disabled or Chromium is unavailable.
+	Discovery *service.DiscoveryService
 }
 
 // NewRuntime builds the HTTP router and the propagation service that shares
@@ -51,15 +57,48 @@ func NewRuntime(db *sql.DB, cfg *config.Config, logger *slog.Logger) (*Runtime, 
 	groupStore := store.NewGroupStore(db)
 	ruleStore := store.NewRuleStore(db)
 	propagationStore := store.NewPropagationStore(db)
+	derivedStore := store.NewDerivedRuleStore(db)
 
 	propagationService := service.NewPropagationService(
 		machineStore, groupStore, policyStore, ruleStore, propagationStore, logger, time.Now)
 
 	propagationMetrics := metrics.NewPropagationMetrics()
 	propagationService.SetMetrics(propagationMetrics)
+	propagationService.SetDerivedRules(derivedStore)
 
 	machineService := service.NewMachineService(
 		machineStore, propagationStore, propagationService, cfg.LabKey, cfg.SessionSecret, cfg.SessionTTL, cfg.StalenessGrace, time.Now)
+
+	ruleService := service.NewRuleService(ruleStore, policyStore, groupStore, propagationService)
+
+	var (
+		discoveryService *service.DiscoveryService
+		scheduler        service.DiscoveryScheduler
+	)
+
+	if cfg.DiscoveryEnabled {
+		chromePath, err := discovery.FindChrome(cfg.DiscoveryChromePath)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("whitelist resource discovery disabled: Chromium not found", "error", err)
+			}
+		} else {
+			options := discovery.Options{ChromePath: chromePath}
+			if cfg.DiscoveryAllowPrivate {
+				options.AllowAddr = func(netip.Addr) bool { return true }
+			}
+
+			discoveryService = service.NewDiscoveryService(
+				derivedStore, ruleStore, policyStore, discovery.NewChromeDiscoverer(options), propagationService,
+				service.DiscoveryConfig{
+					Refresh: cfg.DiscoveryRefresh,
+					Tick:    cfg.DiscoveryTick,
+					Retry:   cfg.DiscoveryRetry,
+				}, logger, time.Now)
+			scheduler = discoveryService
+			ruleService.SetDiscoveryScheduler(discoveryService)
+		}
+	}
 
 	registerHandlers(router,
 		handler.NewHealthHandler(),
@@ -67,11 +106,12 @@ func NewRuntime(db *sql.DB, cfg *config.Config, logger *slog.Logger) (*Runtime, 
 		handler.NewGroupHandler(service.NewGroupService(
 			groupStore, machineStore, policyStore, ruleStore, propagationStore, propagationService, cfg.StalenessGrace, time.Now)),
 		handler.NewPolicyHandler(service.NewPolicyService(policyStore, propagationService)),
-		handler.NewRuleHandler(service.NewRuleService(ruleStore, policyStore, groupStore, propagationService)),
+		handler.NewRuleHandler(ruleService),
+		handler.NewDerivedRuleHandler(service.NewDerivedRuleService(derivedStore, ruleStore, policyStore, propagationService, scheduler)),
 		handler.NewMachineHandler(machineService),
 	)
 
-	return &Runtime{HTTP: router, Propagation: propagationService}, nil
+	return &Runtime{HTTP: router, Propagation: propagationService, Discovery: discoveryService}, nil
 }
 
 // NewRouter builds the shared HTTP router over the provided database and

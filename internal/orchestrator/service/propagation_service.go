@@ -11,6 +11,7 @@ import (
 
 	commonErrors "dougdomingos.com/aegis/internal/common/errors"
 	"dougdomingos.com/aegis/internal/common/propagation"
+	commonRules "dougdomingos.com/aegis/internal/common/rules"
 	"dougdomingos.com/aegis/internal/orchestrator/domain"
 )
 
@@ -54,6 +55,7 @@ type PropagationService struct {
 	rules      domain.RuleStore
 	store      domain.PropagationStore
 	metrics    PropagationMetrics
+	derived    domain.DerivedRuleStore
 	logger     *slog.Logger
 	now        func() time.Time
 	epoch      string
@@ -99,6 +101,12 @@ func NewPropagationService(
 // default, disables recording.
 func (service *PropagationService) SetMetrics(metrics PropagationMetrics) {
 	service.metrics = metrics
+}
+
+// SetDerivedRules attaches the store of discovered hostnames merged into
+// WHITELIST snapshots. A nil value, the default, disables the merge.
+func (service *PropagationService) SetDerivedRules(store domain.DerivedRuleStore) {
+	service.derived = store
 }
 
 // Start loads the database epoch and launches the propagation worker. It
@@ -512,6 +520,15 @@ func (service *PropagationService) buildMessage(ctx context.Context, machineID i
 		})
 	}
 
+	if service.derived != nil && policy.Type == domain.WhitelistPolicyType {
+		derivedRules, err := service.derived.ListActiveByPolicy(ctx, policy.ID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load derived rules of policy %d: %w", policy.ID, err)
+		}
+
+		rules = appendDerivedRules(rules, policyRules, derivedRules)
+	}
+
 	return &builtMessage{
 		message: propagation.Message{
 			Epoch:         epoch,
@@ -528,6 +545,38 @@ func (service *PropagationService) buildMessage(ctx context.Context, machineID i
 		policyVersion: policy.Version,
 		policyType:    string(policy.Type),
 	}, nil
+}
+
+// appendDerivedRules appends the derived hostnames as DOMAIN rules, skipping
+// those covered by a teacher DOMAIN rule and repeated values.
+func appendDerivedRules(rules []propagation.Rule, teacherRules []domain.Rule, derivedRules []domain.DerivedRule) []propagation.Rule {
+	seen := make(map[string]struct{}, len(derivedRules))
+
+	for _, derived := range derivedRules {
+		if _, dup := seen[derived.Value]; dup {
+			continue
+		}
+
+		if coveredByTeacher(teacherRules, derived.Value) {
+			continue
+		}
+
+		seen[derived.Value] = struct{}{}
+		rules = append(rules, propagation.Rule{Type: string(domain.DomainRuleType), Value: derived.Value})
+	}
+
+	return rules
+}
+
+// coveredByTeacher reports whether any teacher DOMAIN rule covers the host.
+func coveredByTeacher(teacherRules []domain.Rule, host string) bool {
+	for _, rule := range teacherRules {
+		if rule.Type == domain.DomainRuleType && commonRules.CoversDomain(rule.Value, host) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // currentEpoch returns the epoch cached by Start.
