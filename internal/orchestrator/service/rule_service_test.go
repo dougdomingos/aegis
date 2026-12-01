@@ -881,6 +881,121 @@ func TestRuleService_RemoveRule_WithNotifier_NotifiesPolicy(t *testing.T) {
 }
 
 // ============================================================================
+// Discovery scheduling
+// ============================================================================
+
+func TestRuleService_CreateRule_WithDomainRuleInWhitelist_SchedulesDiscovery(t *testing.T) {
+	ctx, env, svc, scheduler := arrangeScheduledRuleServiceTest(t, domain.WhitelistPolicyType)
+
+	created, err := svc.CreateRule(ctx, schemas.CreateRuleSchema{
+		PolicyID: env.policyID,
+		Type:     domain.DomainRuleType,
+		Value:    "test.com",
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if len(scheduler.IDs) != 1 || scheduler.IDs[0] != int64(created.ID) {
+		t.Errorf("expected discovery scheduled once for rule %d, got %v", created.ID, scheduler.IDs)
+	}
+}
+
+func TestRuleService_CreateRule_WithIPRule_DoesNotSchedule(t *testing.T) {
+	ctx, env, svc, scheduler := arrangeScheduledRuleServiceTest(t, domain.WhitelistPolicyType)
+
+	_, err := svc.CreateRule(ctx, schemas.CreateRuleSchema{
+		PolicyID: env.policyID,
+		Type:     domain.IPRuleType,
+		Value:    "127.0.0.1",
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if len(scheduler.IDs) != 0 {
+		t.Errorf("expected no scheduling, got %v", scheduler.IDs)
+	}
+}
+
+func TestRuleService_CreateRule_WithBlacklistPolicy_DoesNotSchedule(t *testing.T) {
+	ctx, env, svc, scheduler := arrangeScheduledRuleServiceTest(t, domain.BlacklistPolicyType)
+
+	_, err := svc.CreateRule(ctx, schemas.CreateRuleSchema{
+		PolicyID: env.policyID,
+		Type:     domain.DomainRuleType,
+		Value:    "test.com",
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if len(scheduler.IDs) != 0 {
+		t.Errorf("expected no scheduling, got %v", scheduler.IDs)
+	}
+}
+
+func TestRuleService_UpdateRule_WithChangedDomainValue_SchedulesDiscovery(t *testing.T) {
+	ctx, env, svc, scheduler := arrangeScheduledRuleServiceTest(t, domain.WhitelistPolicyType)
+	seededRule := seedRule(t, ctx, env.rules,
+		domain.NewDomainRule("test.com").WithPolicy(env.policyID).Build())
+	newValue := "changed.com"
+
+	_, err := svc.UpdateRule(ctx, schemas.UpdateRuleSchema{
+		PolicyID: env.policyID,
+		ID:       int(seededRule.ID),
+		Value:    &newValue,
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if len(scheduler.IDs) != 1 || scheduler.IDs[0] != seededRule.ID {
+		t.Errorf("expected discovery scheduled once for rule %d, got %v", seededRule.ID, scheduler.IDs)
+	}
+}
+
+func TestRuleService_UpdateRule_WithUnchangedValue_DoesNotSchedule(t *testing.T) {
+	ctx, env, svc, scheduler := arrangeScheduledRuleServiceTest(t, domain.WhitelistPolicyType)
+	seededRule := seedRule(t, ctx, env.rules,
+		domain.NewDomainRule("test.com").WithPolicy(env.policyID).Build())
+	sameValue := seededRule.Value
+
+	_, err := svc.UpdateRule(ctx, schemas.UpdateRuleSchema{
+		PolicyID: env.policyID,
+		ID:       int(seededRule.ID),
+		Value:    &sameValue,
+	})
+
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+
+	if len(scheduler.IDs) != 0 {
+		t.Errorf("expected no scheduling, got %v", scheduler.IDs)
+	}
+}
+
+func TestRuleService_CreateRule_WithoutScheduler_Succeeds(t *testing.T) {
+	ctx, env, svc := arrangeRuleServiceTest(t)
+	svc.SetDiscoveryScheduler(nil)
+
+	_, err := svc.CreateRule(ctx, schemas.CreateRuleSchema{
+		PolicyID: env.policyID,
+		Type:     domain.DomainRuleType,
+		Value:    "test.com",
+	})
+
+	if err != nil {
+		t.Errorf("expected no error, got %v", err)
+	}
+}
+
+// ============================================================================
 // Helpers
 // ============================================================================
 
@@ -990,4 +1105,43 @@ func arrangeNotifiedRuleServiceTest(t *testing.T) (context.Context, *ruleService
 	notifier := &MockPropagationNotifier{Log: &log}
 
 	return ctx, env, *service.NewRuleService(env.rules, env.policies, env.groups, notifier), &log
+}
+
+// recordingScheduler is a service.DiscoveryScheduler that records the rule
+// IDs it was asked to schedule.
+type recordingScheduler struct {
+	IDs []int64
+}
+
+var _ service.DiscoveryScheduler = (*recordingScheduler)(nil)
+
+// ScheduleDiscovery records the scheduled rule ID.
+func (scheduler *recordingScheduler) ScheduleDiscovery(ctx context.Context, ruleID int64) {
+	scheduler.IDs = append(scheduler.IDs, ruleID)
+}
+
+// arrangeScheduledRuleServiceTest initializes a service instance with a
+// seeded policy of the given type and a recording discovery scheduler.
+func arrangeScheduledRuleServiceTest(t *testing.T, policyType domain.PolicyType) (context.Context, *ruleServiceEnv, *service.RuleService, *recordingScheduler) {
+	t.Helper()
+
+	ctx := context.Background()
+	env := &ruleServiceEnv{
+		rules:    NewMockRuleStore(),
+		policies: NewMockPolicyStore(),
+		groups:   NewMockGroupStore(),
+	}
+
+	seededPolicy, err := env.policies.Create(ctx, "Default Policy", policyType)
+	if err != nil {
+		t.Fatalf("failed to seed policy: %v", err)
+	}
+
+	env.policyID = seededPolicy.ID
+
+	scheduler := &recordingScheduler{}
+	svc := service.NewRuleService(env.rules, env.policies, env.groups, nil)
+	svc.SetDiscoveryScheduler(scheduler)
+
+	return ctx, env, svc, scheduler
 }
