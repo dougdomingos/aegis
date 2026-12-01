@@ -26,12 +26,22 @@ type RuleService struct {
 	// notifier propagates rule changes to the distribution pipeline. It may be
 	// nil, disabling notifications.
 	notifier PropagationNotifier
+
+	// scheduler queues resource-discovery runs for domain rules of WHITELIST
+	// policies. It may be nil, disabling scheduling.
+	scheduler DiscoveryScheduler
 }
 
 // NewRuleService creates a new service instance with the provided store
 // managers and propagation notifier. The notifier may be nil.
 func NewRuleService(store domain.RuleStore, policies domain.PolicyStore, groups domain.GroupStore, notifier PropagationNotifier) *RuleService {
 	return &RuleService{store: store, policies: policies, groups: groups, notifier: notifier}
+}
+
+// SetDiscoveryScheduler attaches the scheduler of resource-discovery runs. A
+// nil value, the default, disables scheduling.
+func (service *RuleService) SetDiscoveryScheduler(scheduler DiscoveryScheduler) {
+	service.scheduler = scheduler
 }
 
 // CreateRule registers a new rule within the referenced policy. The policy
@@ -59,6 +69,7 @@ func (service *RuleService) CreateRule(ctx context.Context, p schemas.CreateRule
 	}
 
 	service.notifyPolicy(ctx, p.PolicyID)
+	service.scheduleDiscovery(ctx, newRule, "")
 
 	return mapRuleToOutputSchema(newRule), nil
 }
@@ -131,6 +142,7 @@ func (service *RuleService) UpdateRule(ctx context.Context, p schemas.UpdateRule
 	}
 
 	service.notifyPolicy(ctx, p.PolicyID)
+	service.scheduleDiscovery(ctx, updatedRule, rule.Value)
 
 	return mapRuleToOutputSchema(updatedRule), nil
 }
@@ -176,6 +188,25 @@ func (service *RuleService) notifyPolicy(ctx context.Context, policyID int64) {
 	}
 
 	service.notifier.NotifyPolicy(ctx, policyID)
+}
+
+// scheduleDiscovery best-effort queues a discovery run when the rule is a
+// DOMAIN rule of a WHITELIST policy and its value differs from previousValue.
+func (service *RuleService) scheduleDiscovery(ctx context.Context, rule *domain.Rule, previousValue string) {
+	if service.scheduler == nil || rule == nil {
+		return
+	}
+
+	if rule.Type != domain.DomainRuleType || rule.Value == previousValue {
+		return
+	}
+
+	policy, err := service.policies.GetByID(ctx, rule.PolicyID)
+	if err != nil || policy == nil || policy.Type != domain.WhitelistPolicyType {
+		return
+	}
+
+	service.scheduler.ScheduleDiscovery(ctx, rule.ID)
 }
 
 // ensurePolicyExists checks whether a policy with the provided ID exists

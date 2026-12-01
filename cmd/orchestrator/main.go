@@ -55,6 +55,11 @@ func envOrDefault(name, fallback string) string {
 	return value
 }
 
+// main starts the Orchestrator admin API and propagation servers.
+//
+//	@title Aegis - Orchestrator Admin API
+//	@version v0.1.0
+//	@servers.url http://localhost:8080
 func main() {
 	serverAddress := envOrDefault(envServerAddress, defaultServerAddress)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -89,6 +94,10 @@ func main() {
 
 	if err := runtime.Propagation.Start(propagationCtx); err != nil {
 		log.Fatalf("failed to start propagation: %v", err)
+	}
+
+	if runtime.Discovery != nil {
+		runtime.Discovery.Start(propagationCtx)
 	}
 
 	grpcServer := grpc.NewServer(

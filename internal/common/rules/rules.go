@@ -67,3 +67,12 @@ func Validate(rule Rule) error {
 
 	return nil
 }
+
+// CoversDomain reports whether host equals ruleDomain or is a subdomain of it.
+// The comparison is case-insensitive and respects label boundaries.
+func CoversDomain(ruleDomain, host string) bool {
+	d := strings.ToLower(ruleDomain)
+	h := strings.ToLower(host)
+
+	return h == d || strings.HasSuffix(h, "."+d)
+}

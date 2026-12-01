@@ -3,7 +3,6 @@ package config_test
 import (
 	"bytes"
 	"encoding/hex"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,13 +18,9 @@ const validLabKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 // labKeyFile is the contents of a valid lab key file.
 const labKeyFile = validLabKey + "\n"
 
-// machinesFile is the contents of a valid machines CSV file.
-const machinesFile = "ip,name\n10.0.1.11,lcc1-011\n10.0.1.12,lcc1-012\n"
-
 func TestConfig_Load_WithValidEnv_ReturnsParsedConfig(t *testing.T) {
 	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
 	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", writeTempFile(t, machinesFile))
 
 	cfg, err := config.Load()
 
@@ -44,18 +39,6 @@ func TestConfig_Load_WithValidEnv_ReturnsParsedConfig(t *testing.T) {
 
 	if cfg.SessionTTL != 24*time.Hour {
 		t.Errorf("expected default TTL %v, got %v", 24*time.Hour, cfg.SessionTTL)
-	}
-
-	if len(cfg.Machines) != 2 {
-		t.Fatalf("expected 2 machines, got %d", len(cfg.Machines))
-	}
-
-	if cfg.Machines[0].IP != "10.0.1.11" || cfg.Machines[0].Name != "lcc1-011" {
-		t.Errorf("unexpected first machine: %+v", cfg.Machines[0])
-	}
-
-	if cfg.Machines[1].IP != "10.0.1.12" || cfg.Machines[1].Name != "lcc1-012" {
-		t.Errorf("unexpected second machine: %+v", cfg.Machines[1])
 	}
 }
 
@@ -78,7 +61,6 @@ func TestConfig_Load_WithCustomTTL_ReturnsConfiguredTTL(t *testing.T) {
 func TestConfig_Load_WithUnsetGrace_DefaultsToNinetySeconds(t *testing.T) {
 	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
 	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", writeTempFile(t, machinesFile))
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -93,7 +75,6 @@ func TestConfig_Load_WithUnsetGrace_DefaultsToNinetySeconds(t *testing.T) {
 func TestConfig_Load_WithCustomGrace_ReturnsConfiguredGrace(t *testing.T) {
 	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
 	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", writeTempFile(t, machinesFile))
 	t.Setenv("AEGIS_STALENESS_GRACE", "10s")
 
 	cfg, err := config.Load()
@@ -127,6 +108,124 @@ func TestConfig_Load_WithInvalidGrace_ReturnsError(t *testing.T) {
 				t.Errorf("expected error to mention AEGIS_STALENESS_GRACE, got: %v", err)
 			}
 		})
+	}
+}
+
+func TestConfig_Load_WithoutDiscoveryEnv_UsesDefaults(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if !cfg.DiscoveryEnabled {
+		t.Error("expected discovery to be enabled by default")
+	}
+
+	if cfg.DiscoveryRefresh != 24*time.Hour {
+		t.Errorf("expected refresh %v, got %v", 24*time.Hour, cfg.DiscoveryRefresh)
+	}
+
+	if cfg.DiscoveryTick != 15*time.Minute {
+		t.Errorf("expected tick %v, got %v", 15*time.Minute, cfg.DiscoveryTick)
+	}
+
+	if cfg.DiscoveryRetry != time.Hour {
+		t.Errorf("expected retry %v, got %v", time.Hour, cfg.DiscoveryRetry)
+	}
+
+	if cfg.DiscoveryChromePath != "" {
+		t.Errorf("expected empty chrome path, got %q", cfg.DiscoveryChromePath)
+	}
+
+	if cfg.DiscoveryAllowPrivate {
+		t.Error("expected private addresses to be disallowed by default")
+	}
+}
+
+func TestConfig_Load_WithDiscoveryOverrides_ParsesThem(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_DISCOVERY_ENABLED", "false")
+	t.Setenv("AEGIS_DISCOVERY_REFRESH", "2h")
+	t.Setenv("AEGIS_DISCOVERY_TICK", "30s")
+	t.Setenv("AEGIS_DISCOVERY_RETRY", "10m")
+	t.Setenv("AEGIS_DISCOVERY_CHROME_PATH", "/usr/bin/chromium")
+	t.Setenv("AEGIS_DISCOVERY_ALLOW_PRIVATE", "true")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if cfg.DiscoveryEnabled {
+		t.Error("expected discovery to be disabled")
+	}
+
+	if cfg.DiscoveryRefresh != 2*time.Hour {
+		t.Errorf("expected refresh %v, got %v", 2*time.Hour, cfg.DiscoveryRefresh)
+	}
+
+	if cfg.DiscoveryTick != 30*time.Second {
+		t.Errorf("expected tick %v, got %v", 30*time.Second, cfg.DiscoveryTick)
+	}
+
+	if cfg.DiscoveryRetry != 10*time.Minute {
+		t.Errorf("expected retry %v, got %v", 10*time.Minute, cfg.DiscoveryRetry)
+	}
+
+	if cfg.DiscoveryChromePath != "/usr/bin/chromium" {
+		t.Errorf("expected chrome path %q, got %q", "/usr/bin/chromium", cfg.DiscoveryChromePath)
+	}
+
+	if !cfg.DiscoveryAllowPrivate {
+		t.Error("expected private addresses to be allowed")
+	}
+}
+
+func TestConfig_Load_WithInvalidDiscoveryDurations_ReturnsError(t *testing.T) {
+	cases := map[string]struct {
+		variable string
+		value    string
+	}{
+		"refresh malformed": {variable: "AEGIS_DISCOVERY_REFRESH", value: "soon"},
+		"refresh negative":  {variable: "AEGIS_DISCOVERY_REFRESH", value: "-1h"},
+		"tick malformed":    {variable: "AEGIS_DISCOVERY_TICK", value: "soon"},
+		"tick negative":     {variable: "AEGIS_DISCOVERY_TICK", value: "-1h"},
+		"retry malformed":   {variable: "AEGIS_DISCOVERY_RETRY", value: "soon"},
+		"retry negative":    {variable: "AEGIS_DISCOVERY_RETRY", value: "-1h"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+			t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+			t.Setenv(tc.variable, tc.value)
+
+			if _, err := config.Load(); err == nil {
+				t.Errorf("expected an error for %s=%q, got nil", tc.variable, tc.value)
+			} else if !strings.Contains(err.Error(), tc.variable) {
+				t.Errorf("expected error to mention %s, got: %v", tc.variable, err)
+			}
+		})
+	}
+}
+
+func TestConfig_Load_WithInvalidDiscoveryEnabled_ReturnsError(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_DISCOVERY_ENABLED", "maybe")
+
+	_, err := config.Load()
+
+	if err == nil {
+		t.Fatal("expected an error for an invalid AEGIS_DISCOVERY_ENABLED, got nil")
+	}
+
+	if !strings.Contains(err.Error(), "AEGIS_DISCOVERY_ENABLED") {
+		t.Errorf("expected error to mention AEGIS_DISCOVERY_ENABLED, got: %v", err)
 	}
 }
 
@@ -192,74 +291,6 @@ func TestConfig_Load_WithInvalidTTL_ReturnsError(t *testing.T) {
 
 	if err == nil {
 		t.Error("expected an error for invalid TTL, got nil")
-	}
-}
-
-func TestConfig_Load_WithMissingMachinesFile_ReturnsError(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", filepath.Join(t.TempDir(), "does-not-exist.csv"))
-
-	_, err := config.Load()
-
-	if err == nil {
-		t.Error("expected an error for a missing machines file, got nil")
-	}
-}
-
-func TestConfig_Load_WithWrongHeaderMachinesFile_ReturnsError(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", writeTempFile(t, "name,ip\nlcc1-011,10.0.1.11\n"))
-
-	_, err := config.Load()
-
-	if err == nil {
-		t.Error("expected an error for a machines file with the wrong header, got nil")
-	}
-}
-
-func TestConfig_Load_WithInvalidMachineIP_ReturnsError(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", writeTempFile(t, "ip,name\nnot-an-ip,lcc1-011\n"))
-
-	_, err := config.Load()
-
-	if err == nil {
-		t.Error("expected an error for invalid machine IP, got nil")
-	}
-}
-
-func TestConfig_Load_WithEmptyMachineName_ReturnsError(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_MACHINES", writeTempFile(t, "ip,name\n10.0.1.11,\n"))
-
-	_, err := config.Load()
-
-	if err == nil {
-		t.Error("expected an error for an empty machine name, got nil")
-	}
-}
-
-func TestConfig_Load_WithoutMachinesFile_LogsWarning(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	log.SetFlags(0)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-	_, err := config.Load()
-
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-
-	if !strings.Contains(buf.String(), "no machines configured") {
-		t.Errorf("expected warning about no machines, got %q", buf.String())
 	}
 }
 
