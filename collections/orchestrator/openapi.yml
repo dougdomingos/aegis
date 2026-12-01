@@ -1,5 +1,15 @@
 components:
   schemas:
+    domain.DiscoveryStatus:
+      enum:
+      - PENDING
+      - SUCCEEDED
+      - FAILED
+      type: string
+      x-enum-varnames:
+      - DiscoveryPending
+      - DiscoverySucceeded
+      - DiscoveryFailed
     domain.PolicyType:
       enum:
       - WHITELIST
@@ -45,6 +55,33 @@ components:
           $ref: '#/components/schemas/domain.RuleType'
         value:
           type: string
+      type: object
+    schemas.DerivedRuleOutputSchema:
+      properties:
+        discovered_at:
+          type: string
+        excluded:
+          type: boolean
+        id:
+          type: integer
+        value:
+          type: string
+      type: object
+    schemas.DerivedRulesOutputSchema:
+      properties:
+        domains:
+          items:
+            $ref: '#/components/schemas/schemas.DerivedRuleOutputSchema'
+          type: array
+          uniqueItems: false
+        last_error:
+          type: string
+        last_run_at:
+          type: string
+        rule_id:
+          type: integer
+        status:
+          $ref: '#/components/schemas/domain.DiscoveryStatus'
       type: object
     schemas.GroupOutputSchema:
       properties:
@@ -1041,6 +1078,142 @@ paths:
                 $ref: '#/components/schemas/utils.ErrorResponse'
           description: Bad Request
       summary: Update rule
+      tags:
+      - Rules
+  /policies/{policyID}/rules/{ruleID}/derived:
+    get:
+      operationId: listDerivedRules
+      parameters:
+      - description: Policy ID
+        in: path
+        name: policyID
+        required: true
+        schema:
+          type: integer
+      - description: Rule ID
+        in: path
+        name: ruleID
+        required: true
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/schemas.DerivedRulesOutputSchema'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+      summary: List derived rules of a rule
+      tags:
+      - Rules
+  /policies/{policyID}/rules/{ruleID}/derived/{derivedID}:
+    delete:
+      operationId: excludeDerivedRule
+      parameters:
+      - description: Policy ID
+        in: path
+        name: policyID
+        required: true
+        schema:
+          type: integer
+      - description: Rule ID
+        in: path
+        name: ruleID
+        required: true
+        schema:
+          type: integer
+      - description: Derived rule ID
+        in: path
+        name: derivedID
+        required: true
+        schema:
+          type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+      summary: Exclude derived rule
+      tags:
+      - Rules
+  /policies/{policyID}/rules/{ruleID}/discover:
+    post:
+      operationId: triggerDiscovery
+      parameters:
+      - description: Policy ID
+        in: path
+        name: policyID
+        required: true
+        schema:
+          type: integer
+      - description: Rule ID
+        in: path
+        name: ruleID
+        required: true
+        schema:
+          type: integer
+      responses:
+        "202":
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/utils.ErrorResponse'
+          description: Bad Request
+      summary: Trigger discovery of a rule
       tags:
       - Rules
 servers:

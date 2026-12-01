@@ -26,12 +26,16 @@ type MockPropagationNotifier struct {
 
 	RevokedMachineIDs []int64
 	RevokedPolicy     *domain.Policy
+
+	// NotifiedPolicyIDs records the policy ID of every NotifyPolicy call.
+	NotifiedPolicyIDs []int64
 }
 
 var _ service.PropagationNotifier = (*MockPropagationNotifier)(nil)
 
 // NotifyPolicy records the notification.
 func (mock *MockPropagationNotifier) NotifyPolicy(ctx context.Context, policyID int64) {
+	mock.NotifiedPolicyIDs = append(mock.NotifiedPolicyIDs, policyID)
 	mock.record("notify_policy")
 }
 
