@@ -111,6 +111,124 @@ func TestConfig_Load_WithInvalidGrace_ReturnsError(t *testing.T) {
 	}
 }
 
+func TestConfig_Load_WithoutDiscoveryEnv_UsesDefaults(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if !cfg.DiscoveryEnabled {
+		t.Error("expected discovery to be enabled by default")
+	}
+
+	if cfg.DiscoveryRefresh != 24*time.Hour {
+		t.Errorf("expected refresh %v, got %v", 24*time.Hour, cfg.DiscoveryRefresh)
+	}
+
+	if cfg.DiscoveryTick != 15*time.Minute {
+		t.Errorf("expected tick %v, got %v", 15*time.Minute, cfg.DiscoveryTick)
+	}
+
+	if cfg.DiscoveryRetry != time.Hour {
+		t.Errorf("expected retry %v, got %v", time.Hour, cfg.DiscoveryRetry)
+	}
+
+	if cfg.DiscoveryChromePath != "" {
+		t.Errorf("expected empty chrome path, got %q", cfg.DiscoveryChromePath)
+	}
+
+	if cfg.DiscoveryAllowPrivate {
+		t.Error("expected private addresses to be disallowed by default")
+	}
+}
+
+func TestConfig_Load_WithDiscoveryOverrides_ParsesThem(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_DISCOVERY_ENABLED", "false")
+	t.Setenv("AEGIS_DISCOVERY_REFRESH", "2h")
+	t.Setenv("AEGIS_DISCOVERY_TICK", "30s")
+	t.Setenv("AEGIS_DISCOVERY_RETRY", "10m")
+	t.Setenv("AEGIS_DISCOVERY_CHROME_PATH", "/usr/bin/chromium")
+	t.Setenv("AEGIS_DISCOVERY_ALLOW_PRIVATE", "true")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if cfg.DiscoveryEnabled {
+		t.Error("expected discovery to be disabled")
+	}
+
+	if cfg.DiscoveryRefresh != 2*time.Hour {
+		t.Errorf("expected refresh %v, got %v", 2*time.Hour, cfg.DiscoveryRefresh)
+	}
+
+	if cfg.DiscoveryTick != 30*time.Second {
+		t.Errorf("expected tick %v, got %v", 30*time.Second, cfg.DiscoveryTick)
+	}
+
+	if cfg.DiscoveryRetry != 10*time.Minute {
+		t.Errorf("expected retry %v, got %v", 10*time.Minute, cfg.DiscoveryRetry)
+	}
+
+	if cfg.DiscoveryChromePath != "/usr/bin/chromium" {
+		t.Errorf("expected chrome path %q, got %q", "/usr/bin/chromium", cfg.DiscoveryChromePath)
+	}
+
+	if !cfg.DiscoveryAllowPrivate {
+		t.Error("expected private addresses to be allowed")
+	}
+}
+
+func TestConfig_Load_WithInvalidDiscoveryDurations_ReturnsError(t *testing.T) {
+	cases := map[string]struct {
+		variable string
+		value    string
+	}{
+		"refresh malformed": {variable: "AEGIS_DISCOVERY_REFRESH", value: "soon"},
+		"refresh negative":  {variable: "AEGIS_DISCOVERY_REFRESH", value: "-1h"},
+		"tick malformed":    {variable: "AEGIS_DISCOVERY_TICK", value: "soon"},
+		"tick negative":     {variable: "AEGIS_DISCOVERY_TICK", value: "-1h"},
+		"retry malformed":   {variable: "AEGIS_DISCOVERY_RETRY", value: "soon"},
+		"retry negative":    {variable: "AEGIS_DISCOVERY_RETRY", value: "-1h"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+			t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+			t.Setenv(tc.variable, tc.value)
+
+			if _, err := config.Load(); err == nil {
+				t.Errorf("expected an error for %s=%q, got nil", tc.variable, tc.value)
+			} else if !strings.Contains(err.Error(), tc.variable) {
+				t.Errorf("expected error to mention %s, got: %v", tc.variable, err)
+			}
+		})
+	}
+}
+
+func TestConfig_Load_WithInvalidDiscoveryEnabled_ReturnsError(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_DISCOVERY_ENABLED", "maybe")
+
+	_, err := config.Load()
+
+	if err == nil {
+		t.Fatal("expected an error for an invalid AEGIS_DISCOVERY_ENABLED, got nil")
+	}
+
+	if !strings.Contains(err.Error(), "AEGIS_DISCOVERY_ENABLED") {
+		t.Errorf("expected error to mention AEGIS_DISCOVERY_ENABLED, got: %v", err)
+	}
+}
+
 func TestConfig_Load_WithoutLabKey_ReturnsError(t *testing.T) {
 	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
 

@@ -96,6 +96,10 @@ func main() {
 		log.Fatalf("failed to start propagation: %v", err)
 	}
 
+	if runtime.Discovery != nil {
+		runtime.Discovery.Start(propagationCtx)
+	}
+
 	grpcServer := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageSize),
 		grpc.MaxSendMsgSize(maxMessageSize),

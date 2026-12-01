@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -202,6 +203,39 @@ func signChallenge(t *testing.T, ip, nonce string) string {
 	return hex.EncodeToString(signature)
 }
 
+func TestNewRuntime_WithDiscoveryEnabledAndNoChrome_StartsWithoutDiscovery(t *testing.T) {
+	cfg := arrangeConfig()
+	cfg.DiscoveryEnabled = true
+	cfg.DiscoveryChromePath = "/nonexistent/chromium"
+	runtime, ruleEndpoint := arrangeDiscoveryRuntimeTest(t, cfg)
+
+	rec := serveJSON(runtime.HTTP, http.MethodPost, ruleEndpoint+"/discover", nil)
+
+	if runtime.Discovery != nil {
+		t.Error("expected discovery to be unavailable when Chromium is missing")
+	}
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected status code %d, got %d", http.StatusServiceUnavailable, rec.Code)
+	}
+}
+
+func TestNewRuntime_WithDiscoveryDisabled_ListDerivedReturns200(t *testing.T) {
+	cfg := arrangeConfig()
+	cfg.DiscoveryEnabled = false
+	runtime, ruleEndpoint := arrangeDiscoveryRuntimeTest(t, cfg)
+
+	rec := serveJSON(runtime.HTTP, http.MethodGet, ruleEndpoint+"/derived", nil)
+
+	if runtime.Discovery != nil {
+		t.Error("expected no discovery service when disabled")
+	}
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected status code %d, got %d", http.StatusOK, rec.Code)
+	}
+}
+
 // arrangeRouterTest builds a router over a migrated in-memory database seeded
 // with the single unlinked machine lcc1-011 through the import route.
 func arrangeRouterTest(t *testing.T) http.Handler {
@@ -259,4 +293,59 @@ func serveJSON(router http.Handler, method, endpoint string, payload any) *httpt
 	router.ServeHTTP(rec, req)
 
 	return rec
+}
+
+// arrangeConfig returns a configuration with discovery turned off.
+func arrangeConfig() *config.Config {
+	return &config.Config{
+		LabKey:         labKey,
+		SessionSecret:  "sign-secret",
+		SessionTTL:     24 * time.Hour,
+		StalenessGrace: 90 * time.Second,
+	}
+}
+
+// arrangeDiscoveryRuntimeTest builds a runtime over an in-memory database with
+// the provided configuration, seeds a WHITELIST policy holding a DOMAIN rule
+// through the API, and returns the runtime with the rule's endpoint.
+func arrangeDiscoveryRuntimeTest(t *testing.T, cfg *config.Config) (*api.Runtime, string) {
+	t.Helper()
+
+	db, err := sql.Open("sqlite", "file:discovery?mode=memory&cache=shared&_pragma=foreign_keys(ON)")
+	if err != nil {
+		t.Fatalf("failed to open in-memory database: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	if err := migrations.ApplyMigrations(db); err != nil {
+		t.Fatalf("failed to apply migrations: %v", err)
+	}
+
+	runtime, err := api.NewRuntime(db, cfg, nil)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	rec := serveJSON(runtime.HTTP, http.MethodPost, "/policies", map[string]any{"name": "lab", "type": "WHITELIST"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("failed to seed policy: status code %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var policy schemas.PolicyOutputSchema
+	if err := json.NewDecoder(rec.Body).Decode(&policy); err != nil {
+		t.Fatalf("failed to decode policy: %v", err)
+	}
+
+	rulesEndpoint := fmt.Sprintf("/policies/%d/rules", policy.ID)
+	rec = serveJSON(runtime.HTTP, http.MethodPost, rulesEndpoint, map[string]any{"rule_type": "DOMAIN", "value": "example.com"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("failed to seed rule: status code %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var rule schemas.RuleOutputSchema
+	if err := json.NewDecoder(rec.Body).Decode(&rule); err != nil {
+		t.Fatalf("failed to decode rule: %v", err)
+	}
+
+	return runtime, fmt.Sprintf("%s/%d", rulesEndpoint, rule.ID)
 }
