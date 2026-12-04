@@ -81,6 +81,9 @@ access.
 
 ### Orchestrator configuration
 
+To run the Orchestrator and Prometheus with Docker Compose, see
+[Setting Up the Orchestrator](docs/setting-up-the-orchestrator.md).
+
 The Orchestrator reads environment variables, documented in `.env.example`.
 `AEGIS_GRPC_ADDR` is the address the gRPC propagation server binds to
 (default `:9090`).
