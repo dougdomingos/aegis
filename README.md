@@ -90,6 +90,9 @@ The Orchestrator reads environment variables, documented in `.env.example`.
 
 ### Sentinel configuration
 
+To install a Sentinel on a lab machine, see
+[Setting Up the Sentinels](docs/setting-up-the-sentinels.md).
+
 The Sentinel reads a JSON file, documented in `examples/sentinel.config.json`.
 Propagation is controlled by two optional fields:
 
