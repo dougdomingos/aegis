@@ -71,7 +71,7 @@ func run() int {
 		dnsServer = cfg.DNSUpstreamServers[0]
 	}
 
-	orchestrator, err := client.New(cfg.OrchestratorURL, cfg.PropagationAddress, cfg.LabKey, cfg.RequestTimeout, hostresolve.Resolver(dnsServer), logger)
+	orchestrator, err := client.New(cfg.OrchestratorURL, cfg.PropagationAddress, cfg.LabKey, cfg.RequestTimeout, cfg.TLS, hostresolve.Resolver(dnsServer), logger)
 	if err != nil {
 		logger.Error("failed to initialize client", "error", err)
 
@@ -123,6 +123,10 @@ func run() int {
 	propagationRunner := sentinelPropagation.New(stateStore, orchestrator, orchestrator, filter, essentials, logger)
 
 	heartbeats := heartbeat.New(cfg.HeartbeatInterval, orchestrator, orchestrator, logger)
+
+	if cfg.TLS == nil {
+		logger.Warn("TLS is disabled (allow_insecure is true); session tokens and rules travel in plaintext")
+	}
 
 	logger.Info("configuration loaded",
 		"orchestrator_url", cfg.OrchestratorURL.String(),

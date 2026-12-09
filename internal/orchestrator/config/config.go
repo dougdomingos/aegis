@@ -3,6 +3,7 @@
 package config
 
 import (
+	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -40,6 +41,18 @@ const (
 	// defaultGRPCAddr is the address the gRPC propagation server binds to when
 	// the environment does not override it.
 	defaultGRPCAddr = ":9090"
+
+	// envTLSCert is the environment variable holding the path to the PEM
+	// certificate (chain) served by the HTTP and gRPC servers.
+	envTLSCert = "AEGIS_TLS_CERT"
+
+	// envTLSKey is the environment variable holding the path to the PEM private
+	// key matching the certificate.
+	envTLSKey = "AEGIS_TLS_KEY"
+
+	// envTLSRequired is the environment variable toggling mandatory TLS. It
+	// defaults to true.
+	envTLSRequired = "AEGIS_TLS_REQUIRED"
 
 	// defaultStalenessGrace is the default duration a machine remains displayed
 	// as CONNECTED after its last heartbeat, covering three consecutive beats of
@@ -122,6 +135,10 @@ type Config struct {
 	// DiscoveryAllowPrivate lets discovery reach private addresses. It is meant
 	// for the end-to-end suite only.
 	DiscoveryAllowPrivate bool
+
+	// TLS is the server TLS configuration shared by the HTTP and gRPC servers.
+	// It is nil when TLS is off.
+	TLS *tls.Config
 }
 
 // Load reads the machine-related configuration from environment variables and
@@ -148,6 +165,16 @@ func Load() (*Config, error) {
 	}
 
 	grpcAddr, err := parseGRPCAddr(os.Getenv(envGRPCAddr))
+	if err != nil {
+		return nil, err
+	}
+
+	tlsRequired, err := parseBool(envTLSRequired, os.Getenv(envTLSRequired), true)
+	if err != nil {
+		return nil, err
+	}
+
+	tlsConfig, err := parseTLS(tlsRequired, os.Getenv(envTLSCert), os.Getenv(envTLSKey))
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +216,7 @@ func Load() (*Config, error) {
 		DiscoveryRetry:        discoveryRetry,
 		DiscoveryChromePath:   strings.TrimSpace(os.Getenv(envDiscoveryChromePath)),
 		DiscoveryAllowPrivate: discoveryAllowPrivate,
+		TLS:                   tlsConfig,
 	}, nil
 }
 
@@ -313,4 +341,33 @@ func parseGRPCAddr(raw string) (string, error) {
 	}
 
 	return value, nil
+}
+
+// parseTLS builds the server TLS configuration from the certificate and key
+// paths. It returns nil when TLS is not required and no path is set.
+func parseTLS(required bool, certPath, keyPath string) (*tls.Config, error) {
+	certPath = strings.TrimSpace(certPath)
+	keyPath = strings.TrimSpace(keyPath)
+
+	if certPath == "" && keyPath == "" && !required {
+		return nil, nil
+	}
+
+	if certPath == "" {
+		return nil, fmt.Errorf("%s is required", envTLSCert)
+	}
+
+	if keyPath == "" {
+		return nil, fmt.Errorf("%s is required", envTLSKey)
+	}
+
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s value %q: %w", envTLSCert, certPath, err)
+	}
+
+	return &tls.Config{
+		Certificates: []tls.Certificate{pair},
+		MinVersion:   tls.VersionTLS12,
+	}, nil
 }

@@ -18,6 +18,7 @@ import (
 	"dougdomingos.com/aegis/internal/orchestrator/infra"
 	"dougdomingos.com/aegis/pkg/pb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 )
 
 const (
@@ -59,7 +60,7 @@ func envOrDefault(name, fallback string) string {
 //
 //	@title Aegis - Orchestrator Admin API
 //	@version v0.1.0
-//	@servers.url http://localhost:8080
+//	@servers.url https://localhost:8080
 func main() {
 	serverAddress := envOrDefault(envServerAddress, defaultServerAddress)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -82,6 +83,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              serverAddress,
+		TLSConfig:         cfg.TLS,
 		Handler:           runtime.HTTP,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -100,10 +102,15 @@ func main() {
 		runtime.Discovery.Start(propagationCtx)
 	}
 
-	grpcServer := grpc.NewServer(
+	grpcOptions := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(maxMessageSize),
 		grpc.MaxSendMsgSize(maxMessageSize),
-	)
+	}
+	if cfg.TLS != nil {
+		grpcOptions = append(grpcOptions, grpc.Creds(credentials.NewTLS(cfg.TLS)))
+	}
+
+	grpcServer := grpc.NewServer(grpcOptions...)
 	pb.RegisterPropagationServer(grpcServer, grpcserver.NewPropagationServer(runtime.Propagation, cfg.SessionSecret, logger))
 
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
@@ -111,13 +118,27 @@ func main() {
 		log.Fatalf("failed to listen on gRPC address %s: %v", cfg.GRPCAddr, err)
 	}
 
+	if cfg.TLS == nil {
+		log.Printf("WARNING: TLS is disabled (AEGIS_TLS_REQUIRED=false); session tokens and rules travel in plaintext")
+	}
+
 	errCh := make(chan error, 2)
 	go func() {
-		log.Printf("starting server on port %s...", serverAddress)
+		if cfg.TLS != nil {
+			log.Printf("starting https server on port %s...", serverAddress)
+			errCh <- srv.ListenAndServeTLS("", "")
+			return
+		}
+
+		log.Printf("starting plaintext http server on port %s...", serverAddress)
 		errCh <- srv.ListenAndServe()
 	}()
 	go func() {
-		log.Printf("starting gRPC propagation server on %s...", cfg.GRPCAddr)
+		if cfg.TLS != nil {
+			log.Printf("starting grpcs propagation server on %s...", cfg.GRPCAddr)
+		} else {
+			log.Printf("starting plaintext gRPC propagation server on %s...", cfg.GRPCAddr)
+		}
 		errCh <- grpcServer.Serve(grpcListener)
 	}()
 

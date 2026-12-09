@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"dougdomingos.com/aegis/internal/common/tlstest"
 	"dougdomingos.com/aegis/internal/orchestrator/config"
 )
 
@@ -17,6 +19,16 @@ const validLabKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 
 // labKeyFile is the contents of a valid lab key file.
 const labKeyFile = validLabKey + "\n"
+
+// TestMain keeps the tests on plaintext by turning TLS off for the whole
+// package, and clears any ambient certificate paths so the environment of the
+// machine cannot leak into the tests. The TLS tests override them with t.Setenv.
+func TestMain(m *testing.M) {
+	os.Setenv("AEGIS_TLS_REQUIRED", "false")
+	os.Unsetenv("AEGIS_TLS_CERT")
+	os.Unsetenv("AEGIS_TLS_KEY")
+	os.Exit(m.Run())
+}
 
 func TestConfig_Load_WithValidEnv_ReturnsParsedConfig(t *testing.T) {
 	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
@@ -345,6 +357,170 @@ func TestConfig_Load_WithInvalidGRPCAddr_ReturnsError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfig_Load_WithTLSCertAndKey_ReturnsTLSConfig(t *testing.T) {
+	bundle := writeTLSBundle(t)
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_TLS_REQUIRED", "true")
+	t.Setenv("AEGIS_TLS_CERT", bundle.CertPath)
+	t.Setenv("AEGIS_TLS_KEY", bundle.KeyPath)
+
+	cfg, err := config.Load()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if cfg.TLS == nil {
+		t.Fatalf("expected a TLS config, got nil")
+	}
+
+	if len(cfg.TLS.Certificates) != 1 {
+		t.Errorf("expected 1 certificate, got %d", len(cfg.TLS.Certificates))
+	}
+
+	if cfg.TLS.MinVersion != tls.VersionTLS12 {
+		t.Errorf("expected min version TLS 1.2, got %#x", cfg.TLS.MinVersion)
+	}
+}
+
+func TestConfig_Load_TLSRequiredWithoutFiles_ReturnsError(t *testing.T) {
+	bundle := writeTLSBundle(t)
+
+	cases := map[string]struct {
+		cert    string
+		key     string
+		wantErr string
+	}{
+		"no cert": {key: bundle.KeyPath, wantErr: "AEGIS_TLS_CERT is required"},
+		"no key":  {cert: bundle.CertPath, wantErr: "AEGIS_TLS_KEY is required"},
+		"neither": {wantErr: "AEGIS_TLS_CERT is required"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+			t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+			t.Setenv("AEGIS_TLS_REQUIRED", "true")
+			t.Setenv("AEGIS_TLS_CERT", tc.cert)
+			t.Setenv("AEGIS_TLS_KEY", tc.key)
+
+			_, err := config.Load()
+
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("expected error containing %q, got: %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+func TestConfig_Load_WithInvalidTLSFiles_ReturnsError(t *testing.T) {
+	bundleA := writeTLSBundle(t)
+	bundleB := writeTLSBundle(t)
+	garbageKey := writeTempFile(t, "not a pem key")
+
+	cases := map[string]struct {
+		cert string
+		key  string
+	}{
+		"missing cert file": {cert: filepath.Join(t.TempDir(), "missing.pem"), key: bundleA.KeyPath},
+		"mismatched pair":   {cert: bundleA.CertPath, key: bundleB.KeyPath},
+		"garbage key":       {cert: bundleA.CertPath, key: garbageKey},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+			t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+			t.Setenv("AEGIS_TLS_REQUIRED", "true")
+			t.Setenv("AEGIS_TLS_CERT", tc.cert)
+			t.Setenv("AEGIS_TLS_KEY", tc.key)
+
+			_, err := config.Load()
+
+			if err == nil || !strings.Contains(err.Error(), "invalid AEGIS_TLS_CERT") {
+				t.Errorf("expected error containing %q, got: %v", "invalid AEGIS_TLS_CERT", err)
+			}
+		})
+	}
+}
+
+func TestConfig_Load_TLSOptionalWithoutFiles_ReturnsNilTLS(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_TLS_REQUIRED", "false")
+
+	cfg, err := config.Load()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if cfg.TLS != nil {
+		t.Errorf("expected nil TLS config, got %v", cfg.TLS)
+	}
+}
+
+func TestConfig_Load_TLSOptionalWithFiles_ReturnsTLSConfig(t *testing.T) {
+	bundle := writeTLSBundle(t)
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_TLS_REQUIRED", "false")
+	t.Setenv("AEGIS_TLS_CERT", bundle.CertPath)
+	t.Setenv("AEGIS_TLS_KEY", bundle.KeyPath)
+
+	cfg, err := config.Load()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if cfg.TLS == nil {
+		t.Errorf("expected a TLS config, got nil")
+	}
+}
+
+func TestConfig_Load_TLSOptionalWithOnlyOnePath_ReturnsError(t *testing.T) {
+	bundle := writeTLSBundle(t)
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_TLS_REQUIRED", "false")
+	t.Setenv("AEGIS_TLS_CERT", bundle.CertPath)
+
+	_, err := config.Load()
+
+	if err == nil || !strings.Contains(err.Error(), "AEGIS_TLS_KEY is required") {
+		t.Errorf("expected error containing %q, got: %v", "AEGIS_TLS_KEY is required", err)
+	}
+}
+
+func TestConfig_Load_WithInvalidTLSRequired_ReturnsError(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_TLS_REQUIRED", "maybe")
+
+	if _, err := config.Load(); err == nil {
+		t.Errorf("expected an error for AEGIS_TLS_REQUIRED=maybe, got nil")
+	}
+}
+
+// writeTLSBundle generates a certificate bundle and writes its files to a
+// temporary directory.
+func writeTLSBundle(t *testing.T) *tlstest.Bundle {
+	t.Helper()
+
+	bundle, err := tlstest.New("127.0.0.1")
+	if err != nil {
+		t.Fatalf("failed to create TLS bundle: %v", err)
+	}
+
+	if err := bundle.WriteFiles(t.TempDir()); err != nil {
+		t.Fatalf("failed to write TLS bundle: %v", err)
+	}
+
+	return bundle
 }
 
 // writeTempFile writes content to a temporary file and returns its path.

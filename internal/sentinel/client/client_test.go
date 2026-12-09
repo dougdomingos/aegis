@@ -1,6 +1,9 @@
 package client_test
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -17,6 +20,7 @@ import (
 
 	sentinelErrors "dougdomingos.com/aegis/internal/common/errors"
 	"dougdomingos.com/aegis/internal/common/propagation"
+	"dougdomingos.com/aegis/internal/common/tlstest"
 	"dougdomingos.com/aegis/internal/sentinel/client"
 	"dougdomingos.com/aegis/internal/sentinel/hostresolve"
 	"dougdomingos.com/aegis/internal/sentinel/identity"
@@ -25,6 +29,7 @@ import (
 	"dougdomingos.com/aegis/internal/common/auth"
 	"github.com/miekg/dns"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -318,7 +323,7 @@ func TestClient_New_WithInvalidPropagationAddress_ReturnsError(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), tc.address, labKey, time.Second, nil, nil)
+			_, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), tc.address, labKey, time.Second, nil, nil, nil)
 			if err == nil {
 				t.Errorf("expected an error for propagation address %q, got nil", tc.address)
 			}
@@ -503,7 +508,7 @@ func TestClient_Heartbeat_WithInjectedResolver_ResolvesHostnameThroughIt(t *test
 	_, port, _ := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
 
 	cl, err := client.New(mustParseURL(t, "http://orchestrator.test:"+port), "127.0.0.1:1", labKey,
-		2*time.Second, hostresolve.Resolver(dnsAddress), nil)
+		2*time.Second, nil, hostresolve.Resolver(dnsAddress), nil)
 	if err != nil {
 		t.Fatalf("client.New() error = %v, want nil", err)
 	}
@@ -526,7 +531,7 @@ func TestClient_ConnectPropagation_WithInjectedResolver_ResolvesHostnameThroughI
 	_, port, _ := net.SplitHostPort(address)
 
 	cl, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), "orchestrator.test:"+port, labKey,
-		2*time.Second, hostresolve.Resolver(dnsAddress), nil)
+		2*time.Second, nil, hostresolve.Resolver(dnsAddress), nil)
 	if err != nil {
 		t.Fatalf("client.New() error = %v, want nil", err)
 	}
@@ -549,7 +554,7 @@ func TestClient_ConnectPropagation_WithInjectedResolver_ResolvesHostnameThroughI
 func TestClient_Close_ClosesConnection(t *testing.T) {
 	_, address := startPropagationFake(t)
 
-	cl, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), address, labKey, 2*time.Second, nil, nil)
+	cl, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), address, labKey, 2*time.Second, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("client.New() error = %v, want nil", err)
 	}
@@ -560,6 +565,157 @@ func TestClient_Close_ClosesConnection(t *testing.T) {
 
 	if _, err := cl.ConnectPropagation(t.Context(), "token-abc"); err == nil {
 		t.Error("client.ConnectPropagation() after Close = nil, want an error")
+	}
+}
+
+func TestClient_Authenticate_OverTLSWithTrustedCA_ReturnsSession(t *testing.T) {
+	// Arrange
+	bundle := newTLSBundle(t, "127.0.0.1")
+	serverURL := startTLSHTTPServer(t, bundle, authenticateHandler(t))
+	cl := newTestClientWithTLS(t, serverURL, "127.0.0.1:1", clientTLS(bundle.CertPool(), ""))
+
+	// Act
+	session, err := cl.Authenticate(t.Context(), testIdentity)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("client.Authenticate() error = %v, want nil", err)
+	}
+
+	if session.Token != "token-xyz" {
+		t.Errorf("session.Token = %q, want token-xyz", session.Token)
+	}
+}
+
+func TestClient_Authenticate_OverTLSWithUntrustedCA_ReturnsUnreachableError(t *testing.T) {
+	// Arrange
+	serverBundle := newTLSBundle(t, "127.0.0.1")
+	otherBundle := newTLSBundle(t, "127.0.0.1")
+	serverURL := startTLSHTTPServer(t, serverBundle, authenticateHandler(t))
+	cl := newTestClientWithTLS(t, serverURL, "127.0.0.1:1", clientTLS(otherBundle.CertPool(), ""))
+
+	// Act
+	_, err := cl.Authenticate(t.Context(), testIdentity)
+
+	// Assert
+	if !errors.Is(err, sentinelErrors.ErrOrchestratorUnreachable) {
+		t.Fatalf("client.Authenticate() error = %v, want ErrOrchestratorUnreachable", err)
+	}
+
+	if !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("client.Authenticate() error = %q, want it to mention the certificate", err)
+	}
+}
+
+func TestClient_Authenticate_OverTLSWithMismatchedName_ReturnsUnreachableError(t *testing.T) {
+	// Arrange
+	bundle := newTLSBundle(t, "aegis.lab.local")
+	serverURL := startTLSHTTPServer(t, bundle, authenticateHandler(t))
+	cl := newTestClientWithTLS(t, serverURL, "127.0.0.1:1", clientTLS(bundle.CertPool(), ""))
+
+	// Act
+	_, err := cl.Authenticate(t.Context(), testIdentity)
+
+	// Assert
+	if !errors.Is(err, sentinelErrors.ErrOrchestratorUnreachable) {
+		t.Fatalf("client.Authenticate() error = %v, want ErrOrchestratorUnreachable", err)
+	}
+
+	if !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("client.Authenticate() error = %q, want it to mention the certificate", err)
+	}
+}
+
+func TestClient_ConnectPropagation_OverTLSWithTrustedCA_SendsAuthorizationMetadata(t *testing.T) {
+	// Arrange
+	bundle := newTLSBundle(t, "127.0.0.1")
+	fake, address := startPropagationFakeTLS(t, bundle)
+	cl := newTestClientWithTLS(t, "http://127.0.0.1:1", address, clientTLS(bundle.CertPool(), ""))
+
+	// Act
+	stream, err := cl.ConnectPropagation(t.Context(), "token-abc")
+	if err != nil {
+		t.Fatalf("client.ConnectPropagation() error = %v, want nil", err)
+	}
+	defer func() { _ = stream.CloseSend() }()
+
+	// Assert
+	if got := waitForString(t, fake.authorization, "authorization metadata"); got != "Bearer token-abc" {
+		t.Errorf("authorization = %q, want %q", got, "Bearer token-abc")
+	}
+}
+
+func TestClient_ConnectPropagation_OverTLSWithUntrustedCA_ReturnsError(t *testing.T) {
+	// Arrange
+	serverBundle := newTLSBundle(t, "127.0.0.1")
+	otherBundle := newTLSBundle(t, "127.0.0.1")
+	fake, address := startPropagationFakeTLS(t, serverBundle)
+	cl := newTestClientWithTLS(t, "http://127.0.0.1:1", address, clientTLS(otherBundle.CertPool(), ""))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	// Act
+	stream, err := cl.ConnectPropagation(ctx, "token-abc")
+	if err == nil {
+		_, err = stream.Recv()
+	}
+
+	// Assert
+	if err == nil {
+		t.Error("propagation stream error = nil, want a certificate verification error")
+	}
+
+	select {
+	case token := <-fake.authorization:
+		t.Errorf("server saw authorization %q, want no connection", token)
+	default:
+	}
+}
+
+func TestClient_ConnectPropagation_OverTLSWithMismatchedName_ReturnsError(t *testing.T) {
+	// Arrange
+	bundle := newTLSBundle(t, "aegis.lab.local")
+	fake, address := startPropagationFakeTLS(t, bundle)
+	cl := newTestClientWithTLS(t, "http://127.0.0.1:1", address, clientTLS(bundle.CertPool(), ""))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	// Act
+	stream, err := cl.ConnectPropagation(ctx, "token-abc")
+	if err == nil {
+		_, err = stream.Recv()
+	}
+
+	// Assert
+	if err == nil {
+		t.Error("propagation stream error = nil, want a certificate name error")
+	}
+
+	select {
+	case token := <-fake.authorization:
+		t.Errorf("server saw authorization %q, want no connection", token)
+	default:
+	}
+}
+
+func TestClient_ConnectPropagation_OverTLSWithServerNameOverride_SendsAuthorizationMetadata(t *testing.T) {
+	// Arrange
+	bundle := newTLSBundle(t, "aegis.lab.local")
+	fake, address := startPropagationFakeTLS(t, bundle)
+	cl := newTestClientWithTLS(t, "http://127.0.0.1:1", address, clientTLS(bundle.CertPool(), "aegis.lab.local"))
+
+	// Act
+	stream, err := cl.ConnectPropagation(t.Context(), "token-abc")
+	if err != nil {
+		t.Fatalf("client.ConnectPropagation() error = %v, want nil", err)
+	}
+	defer func() { _ = stream.CloseSend() }()
+
+	// Assert
+	if got := waitForString(t, fake.authorization, "authorization metadata"); got != "Bearer token-abc" {
+		t.Errorf("authorization = %q, want %q", got, "Bearer token-abc")
 	}
 }
 
@@ -647,7 +803,7 @@ func startPropagationFake(t *testing.T) (*propagationFake, string) {
 func newTestClientAtPropagation(t *testing.T, address string, timeout time.Duration) *client.Client {
 	t.Helper()
 
-	cl, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), address, labKey, timeout, nil, nil)
+	cl, err := client.New(mustParseURL(t, "http://127.0.0.1:1"), address, labKey, timeout, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("client.New() error = %v, want nil", err)
 	}
@@ -690,7 +846,7 @@ func waitForAck(t *testing.T, channel chan *pb.Ack, what string) *pb.Ack {
 func newTestClient(t *testing.T, serverURL string, timeout time.Duration) *client.Client {
 	t.Helper()
 
-	cl, err := client.New(mustParseURL(t, serverURL), "127.0.0.1:1", labKey, timeout, nil, nil)
+	cl, err := client.New(mustParseURL(t, serverURL), "127.0.0.1:1", labKey, timeout, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("client.New() error = %v, want nil", err)
 	}
@@ -741,4 +897,106 @@ func startFakeDNS(t *testing.T, name, ip string) string {
 	t.Cleanup(func() { _ = server.Shutdown() })
 
 	return conn.LocalAddr().String()
+}
+
+// newTLSBundle creates a certificate bundle for the hosts, failing the test on
+// error.
+func newTLSBundle(t *testing.T, hosts ...string) *tlstest.Bundle {
+	t.Helper()
+
+	bundle, err := tlstest.New(hosts...)
+	if err != nil {
+		t.Fatalf("tlstest.New() error = %v, want nil", err)
+	}
+
+	return bundle
+}
+
+// authenticateHandler serves a valid two-step authentication exchange.
+func authenticateHandler(t *testing.T) http.Handler {
+	t.Helper()
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/machines/authenticate/init":
+			fmt.Fprint(w, `{"Nonce":"abc123","ExpiresAt":"2026-10-22T12:00:00Z"}`)
+		case "/machines/authenticate":
+			fmt.Fprint(w, `{"SessionToken":"token-xyz","ExpiresAt":"2026-10-23T12:00:00Z","Machine":{"ID":1,"Name":"lcc1-001","IP":"10.0.1.11","MAC":"aa:bb:cc:dd:ee:ff","Status":"CONNECTED"}}`)
+		default:
+			t.Errorf("unexpected request path %q", r.URL.Path)
+		}
+	})
+}
+
+// startTLSHTTPServer serves handler over TLS with the bundle's certificate and
+// returns its URL.
+func startTLSHTTPServer(t *testing.T, bundle *tlstest.Bundle, handler http.Handler) string {
+	t.Helper()
+
+	certificate, err := bundle.TLSCertificate()
+	if err != nil {
+		t.Fatalf("bundle.TLSCertificate() error = %v, want nil", err)
+	}
+
+	server := httptest.NewUnstartedServer(handler)
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	return server.URL
+}
+
+// startPropagationFakeTLS serves a fake propagation server over TLS with the
+// bundle's certificate and returns it with its address.
+func startPropagationFakeTLS(t *testing.T, bundle *tlstest.Bundle) (*propagationFake, string) {
+	t.Helper()
+
+	certificate, err := bundle.TLSCertificate()
+	if err != nil {
+		t.Fatalf("bundle.TLSCertificate() error = %v, want nil", err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to bind test listener: %v", err)
+	}
+
+	fake := newPropagationFake()
+	grpcServer := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})),
+		grpc.MaxRecvMsgSize(16<<20),
+		grpc.MaxSendMsgSize(16<<20),
+	)
+	pb.RegisterPropagationServer(grpcServer, fake)
+
+	go func() {
+		if err := grpcServer.Serve(listener); err != nil {
+			t.Logf("propagation fake stopped: %v", err)
+		}
+	}()
+
+	t.Cleanup(grpcServer.Stop)
+
+	return fake, listener.Addr().String()
+}
+
+// clientTLS builds a client TLS configuration trusting pool, optionally
+// overriding the expected server name.
+func clientTLS(pool *x509.CertPool, serverName string) *tls.Config {
+	return &tls.Config{RootCAs: pool, ServerName: serverName, MinVersion: tls.VersionTLS12}
+}
+
+// newTestClientWithTLS builds a client using tlsConfig for both the REST and
+// the propagation connections, closing it on cleanup.
+func newTestClientWithTLS(t *testing.T, serverURL, propagationAddress string, tlsConfig *tls.Config) *client.Client {
+	t.Helper()
+
+	cl, err := client.New(mustParseURL(t, serverURL), propagationAddress, labKey, 2*time.Second, tlsConfig, nil, nil)
+	if err != nil {
+		t.Fatalf("client.New() error = %v, want nil", err)
+	}
+
+	t.Cleanup(func() { _ = cl.Close() })
+
+	return cl
 }

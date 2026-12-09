@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"log/slog"
 
+	"dougdomingos.com/aegis/internal/common/tlstest"
 	"dougdomingos.com/aegis/internal/sentinel/config"
 	"dougdomingos.com/aegis/internal/sentinel/logging"
 )
@@ -50,7 +52,7 @@ func TestMain(m *testing.M) {
 
 func TestConfig_Load_WithValidFile_ReturnsParsedConfig(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -85,7 +87,7 @@ func TestConfig_Load_WithValidFile_ReturnsParsedConfig(t *testing.T) {
 
 func TestConfig_Load_PropagationAddress_UnsetField_DefaultsToOrchestratorHostPort9090(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -99,7 +101,7 @@ func TestConfig_Load_PropagationAddress_UnsetField_DefaultsToOrchestratorHostPor
 
 func TestConfig_Load_PropagationAddress_ValidValue_ReturnsConfiguredAddress(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `", "propagation_address": "172.30.0.10:9091"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `", "propagation_address": "172.30.0.10:9091"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -123,7 +125,7 @@ func TestConfig_Load_PropagationAddress_InvalidValues_ReturnError(t *testing.T) 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			keyPath := writeTempFile(t, labKeyFile)
-			document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `", "propagation_address": "` + tc.address + `"}`
+			document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `", "propagation_address": "` + tc.address + `"}`
 
 			if _, err := config.Load(writeTempConfig(t, document)); err == nil {
 				t.Errorf("expected an error for propagation address %q, got nil", tc.address)
@@ -134,7 +136,7 @@ func TestConfig_Load_PropagationAddress_InvalidValues_ReturnError(t *testing.T) 
 
 func TestConfig_Load_RulesStatePath_UnsetField_DefaultsToVarLibAegis(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -148,7 +150,7 @@ func TestConfig_Load_RulesStatePath_UnsetField_DefaultsToVarLibAegis(t *testing.
 
 func TestConfig_Load_RulesStatePath_ValidValue_ReturnsConfiguredPath(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `", "rules_state_path": "/tmp/aegis-rules.json"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `", "rules_state_path": "/tmp/aegis-rules.json"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -163,7 +165,7 @@ func TestConfig_Load_RulesStatePath_ValidValue_ReturnsConfiguredPath(t *testing.
 func TestConfig_Load_WithOptionalFields_ReturnsConfiguredValues(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
 	document := `{
-		"orchestrator_url": "http://10.0.0.5:8080",
+		"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 		"lab_key_path": "` + keyPath + `",
 		"request_timeout": "5s",
 		"log_level": "debug",
@@ -204,7 +206,7 @@ func TestConfig_Load_WithMalformedJSON_ReturnsError(t *testing.T) {
 
 func TestConfig_Load_WithUnknownField_ReturnsError(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `", "unknown_field": true}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `", "unknown_field": true}`
 
 	if _, err := config.Load(writeTempConfig(t, document)); err == nil {
 		t.Errorf("config.Load() error = nil, want error")
@@ -245,7 +247,7 @@ func TestConfig_Load_WithInvalidLabKey_ReturnsError(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + tc.keyPath + `"}`
+			document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + tc.keyPath + `"}`
 
 			if _, err := config.Load(writeTempConfig(t, document)); err == nil {
 				t.Errorf("config.Load() error = nil, want error")
@@ -267,7 +269,7 @@ func TestConfig_Load_WithInvalidRequestTimeout_ReturnsError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			keyPath := writeTempFile(t, labKeyFile)
 			document := `{
-				"orchestrator_url": "http://10.0.0.5:8080",
+				"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 				"lab_key_path": "` + keyPath + `",
 				"request_timeout": "` + tc.timeout + `"
 			}`
@@ -282,7 +284,7 @@ func TestConfig_Load_WithInvalidRequestTimeout_ReturnsError(t *testing.T) {
 func TestConfig_Load_WithInvalidLogLevel_ReturnsError(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
 	document := `{
-		"orchestrator_url": "http://10.0.0.5:8080",
+		"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 		"lab_key_path": "` + keyPath + `",
 		"log_level": "verbose"
 	}`
@@ -295,7 +297,7 @@ func TestConfig_Load_WithInvalidLogLevel_ReturnsError(t *testing.T) {
 func TestConfig_Load_WithInvalidLogFormat_ReturnsError(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
 	document := `{
-		"orchestrator_url": "http://10.0.0.5:8080",
+		"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 		"lab_key_path": "` + keyPath + `",
 		"log_format": "xml"
 	}`
@@ -308,7 +310,7 @@ func TestConfig_Load_WithInvalidLogFormat_ReturnsError(t *testing.T) {
 func TestConfig_Load_HeartbeatInterval_UnsetField_DefaultsTo30Seconds(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
 	document := `{
-		"orchestrator_url": "http://10.0.0.5:8080",
+		"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 		"lab_key_path": "` + keyPath + `"
 	}`
 
@@ -325,7 +327,7 @@ func TestConfig_Load_HeartbeatInterval_UnsetField_DefaultsTo30Seconds(t *testing
 func TestConfig_Load_HeartbeatInterval_ValidValue_ReturnsParsedDuration(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
 	document := `{
-		"orchestrator_url": "http://10.0.0.5:8080",
+		"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 		"lab_key_path": "` + keyPath + `",
 		"heartbeat_interval": "5s"
 	}`
@@ -355,7 +357,7 @@ func TestConfig_Load_HeartbeatInterval_InvalidValues_ReturnError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			keyPath := writeTempFile(t, labKeyFile)
 			document := `{
-				"orchestrator_url": "http://10.0.0.5:8080",
+				"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 				"lab_key_path": "` + keyPath + `",
 				"heartbeat_interval": "` + tc.interval + `"
 			}`
@@ -374,7 +376,7 @@ func TestConfig_Load_HeartbeatInterval_InvalidValues_ReturnError(t *testing.T) {
 
 func TestConfig_Load_WithFilteringDefaults_AppliesDefaults(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -402,7 +404,7 @@ func TestConfig_Load_WithFilteringDefaults_AppliesDefaults(t *testing.T) {
 func TestConfig_Load_WithFilteringOverrides_AppliesProvidedValues(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
 	document := `{
-		"orchestrator_url": "http://10.0.0.5:8080",
+		"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 		"lab_key_path": "` + keyPath + `",
 		"filtering_enabled": "false",
 		"dns_listen_address": "10.0.0.5:5353",
@@ -445,7 +447,7 @@ func TestConfig_Load_WithInvalidDNSListenAddress_ReturnsError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			keyPath := writeTempFile(t, labKeyFile)
 			document := `{
-				"orchestrator_url": "http://10.0.0.5:8080",
+				"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 				"lab_key_path": "` + keyPath + `",
 				"dns_listen_address": "` + tc.address + `",
 				"dns_upstream_servers": ["1.1.1.1"]
@@ -471,7 +473,7 @@ func TestConfig_Load_WithInvalidDNSUpstream_ReturnsError(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			keyPath := writeTempFile(t, labKeyFile)
 			document := `{
-				"orchestrator_url": "http://10.0.0.5:8080",
+				"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true",
 				"lab_key_path": "` + keyPath + `",
 				"dns_listen_address": "127.0.0.1:53",
 				"dns_upstream_servers": ["` + tc.upstream + `"]
@@ -487,7 +489,7 @@ func TestConfig_Load_WithInvalidDNSUpstream_ReturnsError(t *testing.T) {
 func TestConfig_Load_WithLoopbackOnlyResolvConf_ReturnsError(t *testing.T) {
 	useResolvConfPath(t, writeTempFile(t, "nameserver 127.0.0.53\nnameserver ::1\n"))
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	if _, err := config.Load(writeTempConfig(t, document)); err == nil {
 		t.Errorf("config.Load() error = nil, want error")
@@ -497,7 +499,7 @@ func TestConfig_Load_WithLoopbackOnlyResolvConf_ReturnsError(t *testing.T) {
 func TestConfig_Load_WithMixedResolvConf_KeepsOnlyNonLoopbackNameservers(t *testing.T) {
 	useResolvConfPath(t, writeTempFile(t, "nameserver 127.0.0.53\nnameserver 192.168.1.1\nnameserver ::1\n"))
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -513,7 +515,7 @@ func TestConfig_Load_WithMixedResolvConf_KeepsOnlyNonLoopbackNameservers(t *test
 func TestConfig_Load_WithMissingResolvConf_ReturnsError(t *testing.T) {
 	useResolvConfPath(t, filepath.Join(t.TempDir(), "missing.conf"))
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	if _, err := config.Load(writeTempConfig(t, document)); err == nil {
 		t.Errorf("config.Load() error = nil, want error")
@@ -523,7 +525,7 @@ func TestConfig_Load_WithMissingResolvConf_ReturnsError(t *testing.T) {
 func TestConfig_Load_WithResolvConfWithoutNameservers_ReturnsError(t *testing.T) {
 	useResolvConfPath(t, writeTempFile(t, "# no servers\nsearch example.com\n"))
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"}`
 
 	if _, err := config.Load(writeTempConfig(t, document)); err == nil {
 		t.Errorf("config.Load() error = nil, want error")
@@ -533,7 +535,7 @@ func TestConfig_Load_WithResolvConfWithoutNameservers_ReturnsError(t *testing.T)
 func TestConfig_Load_WithFilteringDisabledAndMissingResolvConf_SkipsResolvConf(t *testing.T) {
 	useResolvConfPath(t, filepath.Join(t.TempDir(), "missing.conf"))
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `", "filtering_enabled": "false"}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `", "filtering_enabled": "false"}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -547,7 +549,7 @@ func TestConfig_Load_WithFilteringDisabledAndMissingResolvConf_SkipsResolvConf(t
 
 func TestConfig_Load_WithExplicitLoopbackUpstream_KeepsValue(t *testing.T) {
 	keyPath := writeTempFile(t, labKeyFile)
-	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `", "dns_upstream_servers": ["127.0.0.1"]}`
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `", "dns_upstream_servers": ["127.0.0.1"]}`
 
 	cfg, err := config.Load(writeTempConfig(t, document))
 	if err != nil {
@@ -557,6 +559,138 @@ func TestConfig_Load_WithExplicitLoopbackUpstream_KeepsValue(t *testing.T) {
 	expectedUpstreams := []string{"127.0.0.1"}
 	if fmt.Sprint(cfg.DNSUpstreamServers) != fmt.Sprint(expectedUpstreams) {
 		t.Errorf("cfg.DNSUpstreamServers = %v, want %v", cfg.DNSUpstreamServers, expectedUpstreams)
+	}
+}
+
+func TestConfig_Load_WithHTTPSAndCA_ReturnsTLSConfig(t *testing.T) {
+	keyPath := writeTempFile(t, labKeyFile)
+	caPath := writeCA(t)
+	document := `{"orchestrator_url": "https://10.0.0.5:8443", "lab_key_path": "` + keyPath + `", "tls_ca_path": "` + caPath + `"}`
+
+	cfg, err := config.Load(writeTempConfig(t, document))
+	if err != nil {
+		t.Fatalf("config.Load() error = %v, want nil", err)
+	}
+
+	if cfg.TLS == nil {
+		t.Fatalf("cfg.TLS = nil, want a TLS configuration")
+	}
+
+	if cfg.TLS.RootCAs == nil {
+		t.Errorf("cfg.TLS.RootCAs = nil, want the configured CA pool")
+	}
+
+	if cfg.TLS.ServerName != "" {
+		t.Errorf("cfg.TLS.ServerName = %q, want empty", cfg.TLS.ServerName)
+	}
+
+	if cfg.TLS.MinVersion != tls.VersionTLS12 {
+		t.Errorf("cfg.TLS.MinVersion = %d, want %d", cfg.TLS.MinVersion, tls.VersionTLS12)
+	}
+}
+
+func TestConfig_Load_WithTLSServerName_SetsServerName(t *testing.T) {
+	keyPath := writeTempFile(t, labKeyFile)
+	caPath := writeCA(t)
+	document := `{"orchestrator_url": "https://10.0.0.5:8443", "lab_key_path": "` + keyPath + `", "tls_ca_path": "` + caPath + `", "tls_server_name": "aegis.lab.local"}`
+
+	cfg, err := config.Load(writeTempConfig(t, document))
+	if err != nil {
+		t.Fatalf("config.Load() error = %v, want nil", err)
+	}
+
+	if cfg.TLS == nil {
+		t.Fatalf("cfg.TLS = nil, want a TLS configuration")
+	}
+
+	if cfg.TLS.ServerName != "aegis.lab.local" {
+		t.Errorf("cfg.TLS.ServerName = %q, want aegis.lab.local", cfg.TLS.ServerName)
+	}
+}
+
+func TestConfig_Load_WithHTTPWithoutAllowInsecure_ReturnsError(t *testing.T) {
+	keyPath := writeTempFile(t, labKeyFile)
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "lab_key_path": "` + keyPath + `"}`
+
+	_, err := config.Load(writeTempConfig(t, document))
+	if err == nil {
+		t.Fatalf("config.Load() error = nil, want error")
+	}
+
+	want := "orchestrator_url must use https unless allow_insecure is true"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("config.Load() error = %q, want it to contain %q", err.Error(), want)
+	}
+}
+
+func TestConfig_Load_WithHTTPAndAllowInsecure_ReturnsNilTLS(t *testing.T) {
+	caPath := writeCA(t)
+	cases := map[string]struct {
+		extra string
+	}{
+		"without CA": {extra: ``},
+		"with CA":    {extra: `, "tls_ca_path": "` + caPath + `"`},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			keyPath := writeTempFile(t, labKeyFile)
+			document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "true", "lab_key_path": "` + keyPath + `"` + tc.extra + `}`
+
+			cfg, err := config.Load(writeTempConfig(t, document))
+			if err != nil {
+				t.Fatalf("config.Load() error = %v, want nil", err)
+			}
+
+			if cfg.TLS != nil {
+				t.Errorf("cfg.TLS = %v, want nil", cfg.TLS)
+			}
+		})
+	}
+}
+
+func TestConfig_Load_WithInvalidTLSCA_ReturnError(t *testing.T) {
+	cases := map[string]struct {
+		caPath  func(t *testing.T) string
+		wantErr string
+	}{
+		"https without CA": {
+			caPath:  func(t *testing.T) string { return "" },
+			wantErr: "tls_ca_path is required",
+		},
+		"missing CA file": {
+			caPath:  func(t *testing.T) string { return filepath.Join(t.TempDir(), "missing.pem") },
+			wantErr: "invalid tls_ca_path",
+		},
+		"CA file without PEM": {
+			caPath:  func(t *testing.T) string { return writeTempFile(t, "not a cert") },
+			wantErr: "invalid tls_ca_path",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			keyPath := writeTempFile(t, labKeyFile)
+			document := `{"orchestrator_url": "https://10.0.0.5:8443", "lab_key_path": "` + keyPath + `", "tls_ca_path": "` + tc.caPath(t) + `"}`
+
+			_, err := config.Load(writeTempConfig(t, document))
+			if err == nil {
+				t.Fatalf("config.Load() error = nil, want error")
+			}
+
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("config.Load() error = %q, want it to contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestConfig_Load_WithInvalidAllowInsecure_ReturnsError(t *testing.T) {
+	keyPath := writeTempFile(t, labKeyFile)
+	document := `{"orchestrator_url": "http://10.0.0.5:8080", "allow_insecure": "yes please", "lab_key_path": "` + keyPath + `"}`
+
+	if _, err := config.Load(writeTempConfig(t, document)); err == nil {
+		t.Errorf("config.Load() error = nil, want error")
 	}
 }
 
@@ -608,4 +742,21 @@ func useResolvConfPath(t *testing.T, path string) {
 	t.Cleanup(func() { config.ResolvConfPath = previous })
 
 	config.ResolvConfPath = path
+}
+
+// writeCA writes a freshly generated CA certificate to a temporary directory
+// and returns its path.
+func writeCA(t *testing.T) string {
+	t.Helper()
+
+	bundle, err := tlstest.New("10.0.0.5")
+	if err != nil {
+		t.Fatalf("failed to generate TLS bundle: %v", err)
+	}
+
+	if err := bundle.WriteFiles(t.TempDir()); err != nil {
+		t.Fatalf("failed to write TLS bundle: %v", err)
+	}
+
+	return bundle.CAPath
 }

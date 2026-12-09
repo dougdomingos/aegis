@@ -1,5 +1,6 @@
 {
-  "orchestrator_url": "http://10.0.0.5:8080",
+  "orchestrator_url": "https://10.0.0.5:8080",
+  "tls_ca_path": "/etc/aegis/ca.pem",
   "lab_key_path": "/etc/aegis/lab.key",
   "request_timeout": "10s",
   "log_level": "info",
