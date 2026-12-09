@@ -3,6 +3,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -107,6 +109,10 @@ type Config struct {
 
 	// NftBinaryPath is the nft executable used to apply the filtering rulesets.
 	NftBinaryPath string
+
+	// TLS is the client TLS configuration used to reach the Orchestrator. It is
+	// nil only when the Orchestrator URL uses http and allow_insecure is set.
+	TLS *tls.Config
 }
 
 // document mirrors the JSON configuration file schema.
@@ -123,6 +129,9 @@ type document struct {
 	DNSListenAddress   string   `json:"dns_listen_address"`
 	DNSUpstreamServers []string `json:"dns_upstream_servers"`
 	NftBinaryPath      string   `json:"nft_binary_path"`
+	TLSCAPath          string   `json:"tls_ca_path"`
+	TLSServerName      string   `json:"tls_server_name"`
+	AllowInsecure      string   `json:"allow_insecure"`
 }
 
 // Load reads and validates the Sentinel daemon configuration from the file
@@ -142,6 +151,16 @@ func Load(path string) (*Config, error) {
 	}
 
 	orchestratorURL, err := parseOrchestratorURL(doc.OrchestratorURL)
+	if err != nil {
+		return nil, err
+	}
+
+	allowInsecure, err := parseAllowInsecure(doc.AllowInsecure)
+	if err != nil {
+		return nil, err
+	}
+
+	tlsConfig, err := parseTLS(orchestratorURL, allowInsecure, doc.TLSCAPath, doc.TLSServerName)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +228,7 @@ func Load(path string) (*Config, error) {
 		DNSListenAddress:   dnsListenAddress,
 		DNSUpstreamServers: dnsUpstreamServers,
 		NftBinaryPath:      nftBinaryPath(doc.NftBinaryPath),
+		TLS:                tlsConfig,
 	}, nil
 }
 
@@ -234,6 +254,56 @@ func parseOrchestratorURL(raw string) (*url.URL, error) {
 	}
 
 	return parsed, nil
+}
+
+// parseAllowInsecure parses the allow_insecure switch, falling back to false
+// when it is unset.
+func parseAllowInsecure(raw string) (bool, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false, nil
+	}
+
+	allowed, err := strconv.ParseBool(trimmed)
+	if err != nil {
+		return false, fmt.Errorf("invalid allow_insecure: %w", err)
+	}
+
+	return allowed, nil
+}
+
+// parseTLS builds the client TLS configuration for the Orchestrator URL. An
+// http URL is rejected unless allowInsecure is set, in which case no TLS
+// configuration is returned. An https URL requires a CA bundle at caPath.
+func parseTLS(orchestratorURL *url.URL, allowInsecure bool, caPath, serverName string) (*tls.Config, error) {
+	if orchestratorURL.Scheme == "http" {
+		if !allowInsecure {
+			return nil, fmt.Errorf("orchestrator_url must use https unless allow_insecure is true")
+		}
+
+		return nil, nil
+	}
+
+	path := strings.TrimSpace(caPath)
+	if path == "" {
+		return nil, fmt.Errorf("tls_ca_path is required")
+	}
+
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("invalid tls_ca_path: %w", err)
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("invalid tls_ca_path: no PEM certificate found in %s", path)
+	}
+
+	return &tls.Config{
+		RootCAs:    pool,
+		ServerName: strings.TrimSpace(serverName),
+		MinVersion: tls.VersionTLS12,
+	}, nil
 }
 
 // parseLabKey reads the shared lab key from the file at the provided path.
