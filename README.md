@@ -8,6 +8,8 @@ Aegis is a centralized management and distributed network filtering system desig
 - **Logical Group Management:** Enables administrators to group laboratory machines and apply distinct access policies per room or examination context.
 - **Real-Time Policy Propagation:** Pushes rule updates instantly to target endpoints without requiring service restarts or interrupting active user sessions.
 - **Autonomous Endpoint Operation (Failover):** Local agents maintain active network filtering using cached policies or fallback defaults if the central server becomes unreachable.
+- **Encrypted Control Channel:** The REST API and the gRPC propagation stream run over TLS by default. Each Sentinel checks the Orchestrator's certificate against the lab's own CA, so a machine on the network cannot pose as the Orchestrator and push an allow-all policy.
+- **Token-Protected Admin API:** Administrators log in once and send a bearer token that expires with the session TTL (24 hours by default). Every route is closed by default; only the health and metrics probes, the login and the Sentinel routes stay open.
 - **Low Resource Footprint:** Designed for optimal performance on modest client hardware within ephemeral operating system environments.
 - **Audit Logging & Real-Time Monitoring:** Tracks administrative operations and provides real-time visibility into endpoint connectivity and filtering status.
 
@@ -90,6 +92,16 @@ The Orchestrator reads environment variables, documented in `.env.example`.
 `AEGIS_TLS_CERT` and `AEGIS_TLS_KEY` are the PEM certificate and key the REST and
 gRPC servers use. They are required unless `AEGIS_TLS_REQUIRED` is `false`
 (default `true`), which serves plain HTTP and gRPC.
+Generate the lab CA and the certificate with `openssl` on the host. The
+certificate must name every address the Sentinels dial:
+
+```sh
+make tls-certs TLS_SAN=IP:192.168.1.10,DNS:aegis.lab.local
+```
+
+It writes to `secrets/tls` (`TLS_OUT`). The CA is created once and reused, so
+issuing a new certificate does not change what Sentinels trust. Keep `ca.key`
+offline; copy only `ca.pem` to the Sentinels.
 `AEGIS_ADMIN_PASSWORD` (required) is the password of the admin user
 (`AEGIS_ADMIN_USERNAME`, default `admin`). Log in at `POST /auth/login` and send
 the returned token as `Authorization: Bearer <token>`. Only `/health`,
