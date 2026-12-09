@@ -39,15 +39,14 @@ touch /etc/cloud/cloud-init.disabled
 REMOTE
 
 log "Deploying the Orchestrator VM"
-for file in "$STATE_DIR/aegis-orchestrator" "$STATE_DIR/lab.key" "$STATE_DIR/admin.password" \
+for file in "$STATE_DIR/aegis-orchestrator" "$STATE_DIR/lab.key" \
 	"$TEMPLATES/machines.csv" "$TEMPLATES/aegis-orchestrator.service"; do
 	vm_scp "$ORCHESTRATOR_IP" "$file" "$(basename "$file")"
 done
-vm_ssh "$ORCHESTRATOR_IP" "sudo SESSION_SECRET=$session_secret bash -es" <<'REMOTE'
+vm_ssh "$ORCHESTRATOR_IP" "sudo SESSION_SECRET=$session_secret ADMIN_PASSWORD=$(cat "$STATE_DIR/admin.password") bash -es" <<'REMOTE'
 mkdir -p /etc/aegis /var/lib/aegis
 install -m 755 aegis-orchestrator /usr/local/bin/
 install -m 600 lab.key /etc/aegis/lab.key
-install -m 600 admin.password /etc/aegis/admin.password
 install -m 644 aegis-orchestrator.service /etc/systemd/system/
 (umask 077; cat >/etc/aegis/orchestrator.env <<ENV
 AEGIS_LAB_KEY=/etc/aegis/lab.key
@@ -56,10 +55,10 @@ AEGIS_DB=/var/lib/aegis/aegis.db
 AEGIS_GRPC_ADDR=:9090
 AEGIS_STALENESS_GRACE=15s
 AEGIS_TLS_REQUIRED=false
-AEGIS_ADMIN_PASSWORD_FILE=/etc/aegis/admin.password
+AEGIS_ADMIN_PASSWORD=$ADMIN_PASSWORD
 ENV
 )
-rm -f lab.key admin.password
+rm -f lab.key
 systemctl daemon-reload
 systemctl enable --now aegis-orchestrator
 # The machines registry is imported through the API once it is serving.
@@ -68,7 +67,7 @@ for _ in $(seq 30); do
 	sleep 1
 done
 token="$(curl -fsS -H 'Content-Type: application/json' \
-	-d "{\"username\":\"admin\",\"password\":\"$(cat /etc/aegis/admin.password)\"}" \
+	-d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" \
 	http://127.0.0.1:8080/auth/login | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 curl -fsS -H 'Content-Type: text/csv' -H "Authorization: Bearer $token" --data-binary @machines.csv \
 	http://127.0.0.1:8080/machines/import

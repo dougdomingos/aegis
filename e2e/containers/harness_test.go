@@ -57,9 +57,6 @@ const (
 	// sessionSecret is the HMAC signing secret given to the Orchestrator.
 	sessionSecret = "e2e-session-secret"
 
-	// adminPasswordPath is the in-container path of the admin password file.
-	adminPasswordPath = "/etc/aegis/admin.password"
-
 	// adminPassword is the admin password the harness logs in with.
 	adminPassword = "e2e-admin-password"
 
@@ -205,13 +202,13 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 	t.Helper()
 
 	env := map[string]string{
-		"AEGIS_LAB_KEY":             labKeyPath,
-		"AEGIS_SESSION_SECRET":      sessionSecret,
-		"AEGIS_DB":                  "/home/nonroot/aegis.db",
-		"AEGIS_GRPC_ADDR":           ":9090",
-		"AEGIS_TLS_CERT":            tlsCertPath,
-		"AEGIS_TLS_KEY":             tlsKeyPath,
-		"AEGIS_ADMIN_PASSWORD_FILE": adminPasswordPath,
+		"AEGIS_LAB_KEY":        labKeyPath,
+		"AEGIS_SESSION_SECRET": sessionSecret,
+		"AEGIS_DB":             "/home/nonroot/aegis.db",
+		"AEGIS_GRPC_ADDR":      ":9090",
+		"AEGIS_TLS_CERT":       tlsCertPath,
+		"AEGIS_TLS_KEY":        tlsKeyPath,
+		"AEGIS_ADMIN_PASSWORD": adminPassword,
 		// Discovery is off by default, so no test but the discovery one
 		// starts Chromium; that test turns it back on.
 		"AEGIS_DISCOVERY_ENABLED": "false",
@@ -228,7 +225,6 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 			injectedFile(labKeyPath, validLabKeyHex+"\n"),
 			injectedFile(tlsCertPath, string(labTLS.CertPEM)),
 			injectedFile(tlsKeyPath, string(labTLS.KeyPEM)),
-			injectedFile(adminPasswordPath, adminPassword+"\n"),
 		),
 		testcontainers.WithExposedPorts(orchestratorPort, orchestratorGRPCPort),
 		testcontainers.WithWaitStrategyAndDeadline(readyTimeout,

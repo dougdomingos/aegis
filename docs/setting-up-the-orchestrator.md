@@ -36,14 +36,14 @@ chmod 700 secrets
 openssl rand -hex 32 > secrets/lab.key
 chmod 644 secrets/lab.key
 
-openssl rand -base64 18 > secrets/admin.password
-chmod 644 secrets/admin.password
-
-(umask 077; echo "AEGIS_SESSION_SECRET=$(openssl rand -hex 32)" > .env)
+(umask 077; {
+  echo "AEGIS_SESSION_SECRET=$(openssl rand -hex 32)"
+  echo "AEGIS_ADMIN_PASSWORD=$(openssl rand -hex 16)"
+} > .env)
 ```
 
-The key and password files are readable (`644`) because the Orchestrator does
-not run as root.
+The key file is readable (`644`) because the Orchestrator does not run as root.
+The session secret and the admin password live in `.env`, readable only by you.
 The private folder (`700`) stops other users on the host from reaching it.
 
 Copy `secrets/lab.key` to each Sentinel, at the path set by `lab_key_path` in its
@@ -153,14 +153,13 @@ services:
       AEGIS_LAB_KEY: /run/secrets/lab.key
       AEGIS_TLS_CERT: /run/secrets/tls/server.pem
       AEGIS_TLS_KEY: /run/secrets/tls/server.key
-      AEGIS_ADMIN_PASSWORD_FILE: /run/secrets/admin.password
       AEGIS_SESSION_SECRET: ${AEGIS_SESSION_SECRET:?create it in the .env file}
+      AEGIS_ADMIN_PASSWORD: ${AEGIS_ADMIN_PASSWORD:?create it in the .env file}
     ports:
       - "8080:8080" # Admin API
       - "9090:9090" # Sentinel policy updates (gRPC)
     volumes:
       - ./secrets/lab.key:/run/secrets/lab.key:ro,Z
-      - ./secrets/admin.password:/run/secrets/admin.password:ro,Z
       - ./secrets/tls/server.pem:/run/secrets/tls/server.pem:ro,Z
       - ./secrets/tls/server.key:/run/secrets/tls/server.key:ro,Z
       - orchestrator-data:/var/lib/aegis
@@ -237,8 +236,9 @@ policy is sent to a Sentinel.
 Exchange the admin password for a token. Run this from `~/aegis`:
 
 ```bash
+. ./.env
 TOKEN=$(curl -fsS --cacert secrets/tls/ca.pem -H 'Content-Type: application/json' \
-  -d "{\"username\":\"admin\",\"password\":\"$(cat secrets/admin.password)\"}" \
+  -d "{\"username\":\"admin\",\"password\":\"$AEGIS_ADMIN_PASSWORD\"}" \
   https://192.168.1.10:8080/auth/login | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 ```
 
@@ -270,11 +270,11 @@ Read the Orchestrator's messages with `docker compose logs orchestrator`.
 
 | Message or problem | Fix |
 | --- | --- |
-| `create it in the .env file` | Put `AEGIS_SESSION_SECRET` in `.env`, beside `compose.yaml`. |
+| `create it in the .env file` | Put `AEGIS_SESSION_SECRET` and `AEGIS_ADMIN_PASSWORD` in `.env`, beside `compose.yaml`. |
 | `AEGIS_SESSION_SECRET is required` | Pass the secret to the container, as in the Compose file above. |
-| `AEGIS_ADMIN_PASSWORD_FILE is required` | Set it to `/run/secrets/admin.password` and mount the file, as in the Compose file above. |
+| `AEGIS_ADMIN_PASSWORD is required` | Pass the password to the container, as in the Compose file above. |
 | `401` with `authentication required` | The request has no token, or it expired. Log in again (step 6). |
-| `401` with `invalid username or password` | Check the username and that the password matches `secrets/admin.password`. |
+| `401` with `invalid username or password` | Check the username and that the password matches `AEGIS_ADMIN_PASSWORD` in `.env`. |
 | `AEGIS_LAB_KEY is required` | Set it to `/run/secrets/lab.key`, the file's path **inside the container**. |
 | `no such file or directory` for the key | Make `AEGIS_LAB_KEY` match the path on the right side of the volume line. |
 | `AEGIS_TLS_CERT is required` | Set `AEGIS_TLS_CERT` and `AEGIS_TLS_KEY` as in the Compose file above. |
@@ -291,7 +291,7 @@ After changing `.env`, `compose.yaml` or the key file, run
 
 ## Keep it safe
 
-- **Keep both secrets across restarts.** Back them up somewhere private.
+- **Keep all three secrets across restarts.** Back them up somewhere private.
 - **Changing the session secret** makes every Sentinel log in again and ends
   every admin token.
 - **Changing the admin password** takes a restart:

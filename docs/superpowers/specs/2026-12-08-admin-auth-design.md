@@ -29,7 +29,7 @@ The developer wants the simplest protection for now: one admin account from conf
 
 ## Decisions (made with the developer)
 
-1. One admin from env: `AEGIS_ADMIN_USERNAME`, `AEGIS_ADMIN_PASSWORD_FILE`.
+1. One admin from env: `AEGIS_ADMIN_USERNAME`, `AEGIS_ADMIN_PASSWORD`.
 2. No roles: a valid token is full access.
 3. Public routes: `GET /health`, `GET /metrics`, `POST /auth/login`, and the three Sentinel routes. `/metrics` stays public so Prometheus is unchanged.
 4. Same secret as the Sentinel sessions.
@@ -50,9 +50,9 @@ The developer wants the simplest protection for now: one admin account from conf
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `AEGIS_ADMIN_USERNAME` | `admin` | Admin username. |
-| `AEGIS_ADMIN_PASSWORD_FILE` | — (required) | File holding the admin password. One trailing `\n` or `\r\n` is trimmed. Empty after trimming is an error. |
+| `AEGIS_ADMIN_PASSWORD` | — (required) | The admin password, used as given. Empty or whitespace only is an error. |
 
-- Missing variable: `AEGIS_ADMIN_PASSWORD_FILE is required`.
+- Missing variable: `AEGIS_ADMIN_PASSWORD is required`.
 - The password is read at startup, like the lab key. Changing it needs a restart.
 - Token lifetime reuses `AEGIS_SESSION_TTL` (default `24h`).
 
@@ -89,7 +89,7 @@ Public list: `GET /health`, `GET /metrics`, `POST /auth/login`, `POST /machines/
 ## Testing
 
 - Token: round trip; wrong secret, expired, `alg: none`, wrong `iss`, malformed → error. A Sentinel session token from `auth.SignSessionToken` fails `ParseToken`, and an admin JWT fails `auth.ParseSessionToken`.
-- Config: default username, missing variable, empty file, trailing newline trimmed.
+- Config: default username, missing or blank password.
 - Service: right credentials → token; wrong username or password → `ErrInvalidLogin`.
 - Middleware:
   - public routes pass without a token;
@@ -108,7 +108,7 @@ Public list: `GET /health`, `GET /metrics`, `POST /auth/login`, `POST /machines/
   - a "Log in" step with `curl`;
   - every admin `curl` sends `-H "Authorization: Bearer $TOKEN"`.
 - `docs/setting-up-the-sentinels.md`: its `curl .../machines/` check sends the token.
-- VM suite: `deploy.sh` writes the password file and the variable; the suite's admin API calls log in first.
+- VM suite: `deploy.sh` passes the generated password as the variable; the suite's admin API calls log in first.
 - `make openapi` after adding `@securityDefinitions.apikey BearerAuth` and `@Security BearerAuth` on protected handlers.
 
 ## Left to the builder

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,32 +26,16 @@ const adminPassword = "correct-horse-battery"
 // TestMain keeps the tests on plaintext by turning TLS off for the whole
 // package, and clears any ambient certificate paths so the environment of the
 // machine cannot leak into the tests. The TLS tests override them with t.Setenv.
-// It also points AEGIS_ADMIN_PASSWORD_FILE at a valid password file, which the
-// admin tests override the same way.
+// It also sets a valid AEGIS_ADMIN_PASSWORD, which the admin tests override
+// the same way.
 func TestMain(m *testing.M) {
 	os.Setenv("AEGIS_TLS_REQUIRED", "false")
 	os.Unsetenv("AEGIS_TLS_CERT")
 	os.Unsetenv("AEGIS_TLS_KEY")
 	os.Unsetenv("AEGIS_ADMIN_USERNAME")
+	os.Setenv("AEGIS_ADMIN_PASSWORD", adminPassword)
 
-	passwordFile, err := os.CreateTemp("", "admin-password")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to create the admin password file: %v\n", err)
-		os.Exit(1)
-	}
-
-	_, err = passwordFile.WriteString(adminPassword + "\n")
-	passwordFile.Close()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to write the admin password file: %v\n", err)
-		os.Remove(passwordFile.Name())
-		os.Exit(1)
-	}
-
-	os.Setenv("AEGIS_ADMIN_PASSWORD_FILE", passwordFile.Name())
-	code := m.Run()
-	os.Remove(passwordFile.Name())
-	os.Exit(code)
+	os.Exit(m.Run())
 }
 
 func TestConfig_Load_WithValidEnv_ReturnsParsedConfig(t *testing.T) {
@@ -544,7 +527,7 @@ func TestConfig_Load_WithoutAdminUsername_DefaultsToAdmin(t *testing.T) {
 		t.Errorf("expected admin username %q, got %q", "admin", cfg.AdminUsername)
 	}
 	if string(cfg.AdminPassword) != adminPassword {
-		t.Errorf("expected the admin password from the file, got %q", cfg.AdminPassword)
+		t.Errorf("expected the admin password from the environment, got %q", cfg.AdminPassword)
 	}
 }
 
@@ -563,53 +546,26 @@ func TestConfig_Load_WithAdminUsername_ReturnsConfiguredUsername(t *testing.T) {
 	}
 }
 
-func TestConfig_Load_WithoutAdminPasswordFile_ReturnsError(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_ADMIN_PASSWORD_FILE", "")
-
-	_, err := config.Load()
-
-	if err == nil || !strings.Contains(err.Error(), "AEGIS_ADMIN_PASSWORD_FILE is required") {
-		t.Errorf("expected an AEGIS_ADMIN_PASSWORD_FILE is required error, got: %v", err)
-	}
-}
-
-func TestConfig_Load_WithInvalidAdminPasswordFile_ReturnsError(t *testing.T) {
+func TestConfig_Load_WithoutAdminPassword_ReturnsError(t *testing.T) {
 	cases := map[string]struct {
-		path func(t *testing.T) string
+		value string
 	}{
-		"missing file": {path: func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent") }},
-		"only newline": {path: func(t *testing.T) string { return writeTempFile(t, "\n") }},
+		"empty":           {value: ""},
+		"whitespace only": {value: "   "},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
 			t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-			t.Setenv("AEGIS_ADMIN_PASSWORD_FILE", tc.path(t))
+			t.Setenv("AEGIS_ADMIN_PASSWORD", tc.value)
 
 			_, err := config.Load()
 
-			if err == nil || !strings.Contains(err.Error(), "AEGIS_ADMIN_PASSWORD_FILE") {
-				t.Errorf("expected an error naming AEGIS_ADMIN_PASSWORD_FILE, got: %v", err)
+			if err == nil || !strings.Contains(err.Error(), "AEGIS_ADMIN_PASSWORD is required") {
+				t.Errorf("expected an AEGIS_ADMIN_PASSWORD is required error, got: %v", err)
 			}
 		})
-	}
-}
-
-func TestConfig_Load_WithCRLFPasswordFile_TrimsLineEnding(t *testing.T) {
-	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
-	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
-	t.Setenv("AEGIS_ADMIN_PASSWORD_FILE", writeTempFile(t, "s3cret-pass\r\n"))
-
-	cfg, err := config.Load()
-
-	if err != nil {
-		t.Fatalf("expected no error, got: %v", err)
-	}
-	if string(cfg.AdminPassword) != "s3cret-pass" {
-		t.Errorf("expected admin password %q, got %q", "s3cret-pass", cfg.AdminPassword)
 	}
 }
 

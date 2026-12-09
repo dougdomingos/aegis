@@ -3,7 +3,6 @@
 package config
 
 import (
-	"bytes"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -59,9 +58,9 @@ const (
 	// admin account that may log in to the admin API.
 	envAdminUsername = "AEGIS_ADMIN_USERNAME"
 
-	// envAdminPasswordFile is the environment variable holding the path to the
-	// file containing the admin account's password.
-	envAdminPasswordFile = "AEGIS_ADMIN_PASSWORD_FILE"
+	// envAdminPassword is the environment variable holding the admin
+	// account's password.
+	envAdminPassword = "AEGIS_ADMIN_PASSWORD"
 
 	// defaultAdminUsername is the admin username used when the environment
 	// does not override it.
@@ -199,9 +198,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	adminPassword, err := parseAdminPassword(os.Getenv(envAdminPasswordFile))
-	if err != nil {
-		return nil, err
+	adminPassword := os.Getenv(envAdminPassword)
+	if strings.TrimSpace(adminPassword) == "" {
+		return nil, fmt.Errorf("%s is required", envAdminPassword)
 	}
 
 	adminUsername := strings.TrimSpace(os.Getenv(envAdminUsername))
@@ -248,7 +247,7 @@ func Load() (*Config, error) {
 		DiscoveryAllowPrivate: discoveryAllowPrivate,
 		TLS:                   tlsConfig,
 		AdminUsername:         adminUsername,
-		AdminPassword:         adminPassword,
+		AdminPassword:         []byte(adminPassword),
 	}, nil
 }
 
@@ -303,27 +302,6 @@ func parseLabKey(path string) ([]byte, error) {
 	}
 
 	return key, nil
-}
-
-// parseAdminPassword reads the admin password from the file at the provided
-// path, trimming one trailing line ending.
-func parseAdminPassword(path string) ([]byte, error) {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
-		return nil, fmt.Errorf("%s is required", envAdminPasswordFile)
-	}
-
-	raw, err := os.ReadFile(trimmed)
-	if err != nil {
-		return nil, fmt.Errorf("invalid %s: %w", envAdminPasswordFile, err)
-	}
-
-	password := bytes.TrimSuffix(bytes.TrimSuffix(raw, []byte("\n")), []byte("\r"))
-	if len(password) == 0 {
-		return nil, fmt.Errorf("invalid %s: the file is empty", envAdminPasswordFile)
-	}
-
-	return password, nil
 }
 
 // parseSessionTTL parses the session TTL environment variable, falling back to
