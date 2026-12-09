@@ -10,6 +10,7 @@ TEST_PACKAGES = ./internal/orchestrator/store \
 	./internal/orchestrator/service \
 	./internal/orchestrator/metrics \
 	./internal/orchestrator/config \
+	./internal/orchestrator/auth \
 	./internal/common/auth \
 	./internal/orchestrator/api \
 	./internal/sentinel/config \
