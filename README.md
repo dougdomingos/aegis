@@ -8,6 +8,8 @@ Aegis is a centralized management and distributed network filtering system desig
 - **Logical Group Management:** Enables administrators to group laboratory machines and apply distinct access policies per room or examination context.
 - **Real-Time Policy Propagation:** Pushes rule updates instantly to target endpoints without requiring service restarts or interrupting active user sessions.
 - **Autonomous Endpoint Operation (Failover):** Local agents maintain active network filtering using cached policies or fallback defaults if the central server becomes unreachable.
+- **Encrypted Control Channel:** The REST API and the gRPC propagation stream run over TLS by default. Each Sentinel checks the Orchestrator's certificate against the lab's own CA, so a machine on the network cannot pose as the Orchestrator and push an allow-all policy.
+- **Token-Protected Admin API:** Administrators log in once and send a bearer token that expires with the session TTL (24 hours by default). Every route is closed by default; only the health and metrics probes, the login and the Sentinel routes stay open.
 - **Low Resource Footprint:** Designed for optimal performance on modest client hardware within ephemeral operating system environments.
 - **Audit Logging & Real-Time Monitoring:** Tracks administrative operations and provides real-time visibility into endpoint connectivity and filtering status.
 
@@ -81,13 +83,45 @@ access.
 
 ### Orchestrator configuration
 
+To run the Orchestrator and Prometheus with Docker Compose, see
+[Setting Up the Orchestrator](docs/setting-up-the-orchestrator.md).
+
 The Orchestrator reads environment variables, documented in `.env.example`.
 `AEGIS_GRPC_ADDR` is the address the gRPC propagation server binds to
 (default `:9090`).
+`AEGIS_TLS_CERT` and `AEGIS_TLS_KEY` are the PEM certificate and key the REST and
+gRPC servers use. They are required unless `AEGIS_TLS_REQUIRED` is `false`
+(default `true`), which serves plain HTTP and gRPC.
+Generate the lab CA and the certificate with `openssl` on the host. The
+certificate must name every address the Sentinels dial:
+
+```sh
+make tls-certs TLS_SAN=IP:192.168.1.10,DNS:aegis.lab.local
+```
+
+It writes to `secrets/tls` (`TLS_OUT`). The CA is created once and reused, so
+issuing a new certificate does not change what Sentinels trust. Keep `ca.key`
+offline; copy only `ca.pem` to the Sentinels.
+`AEGIS_ADMIN_PASSWORD` (required) is the password of the admin user
+(`AEGIS_ADMIN_USERNAME`, default `admin`). Log in at `POST /auth/login` and send
+the returned token as `Authorization: Bearer <token>`. Only `/health`,
+`/metrics`, the login and the Sentinel routes work without it.
 
 ### Sentinel configuration
 
+To install a Sentinel on a lab machine, see
+[Setting Up the Sentinels](docs/setting-up-the-sentinels.md).
+
 The Sentinel reads a JSON file, documented in `examples/sentinel.config.json`.
+Three fields control TLS to the Orchestrator:
+
+- `tls_ca_path`: the PEM file with the CA that signed the Orchestrator's
+  certificate. Required when `orchestrator_url` is `https://`.
+- `tls_server_name`: the name to check in the certificate instead of the host in
+  the address. Optional.
+- `allow_insecure`: the string `"true"` or `"false"`. Defaults to `"false"`. When
+  `"true"`, an `http://` address is accepted and TLS is off.
+
 Propagation is controlled by two optional fields:
 
 - `propagation_address`: the `host:port` of the Orchestrator's gRPC propagation

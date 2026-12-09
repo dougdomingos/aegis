@@ -1,4 +1,4 @@
-.PHONY: init proto openapi tests coverage test-report e2e vm-up vm-test vm-down vm-clean build help
+.PHONY: init proto openapi tests coverage test-report e2e vm-up vm-test vm-down vm-clean build tls-certs help
 
 # TEST_PACKAGES declares which packages should be executed for tests, keeping
 # untested packages out of the coverage profile.
@@ -10,6 +10,7 @@ TEST_PACKAGES = ./internal/orchestrator/store \
 	./internal/orchestrator/service \
 	./internal/orchestrator/metrics \
 	./internal/orchestrator/config \
+	./internal/orchestrator/auth \
 	./internal/common/auth \
 	./internal/orchestrator/api \
 	./internal/sentinel/config \
@@ -25,6 +26,13 @@ TEST_PACKAGES = ./internal/orchestrator/store \
 	./internal/orchestrator/api/handler \
 	./internal/orchestrator/api/utils \
 	./internal/orchestrator/infra/discovery
+
+# TLS_OUT is where `make tls-certs` writes the CA and the Orchestrator
+# certificate, TLS_SAN lists the certificate's subject alternative names and
+# TLS_DAYS sets the Orchestrator certificate validity.
+TLS_OUT ?= secrets/tls
+TLS_SAN ?=
+TLS_DAYS ?= 825
 
 init: ## Install utility tools for development lifecycle
 	go install github.com/evilmartians/lefthook@latest
@@ -78,6 +86,48 @@ vm-down: ## Remove the KVM lab, keeping the cached base image
 
 vm-clean: ## Remove the KVM lab, the base image and the storage pool
 	@e2e/vm/scripts/clean.sh
+
+tls-certs: ## Generate the lab CA (if missing) and an Orchestrator certificate (TLS_SAN=IP:10.0.0.5,DNS:name)
+	@set -e; \
+	if [ -z "$(TLS_SAN)" ]; then \
+		echo 'usage: make tls-certs TLS_SAN=IP:<addr>[,DNS:<name>]'; \
+		exit 1; \
+	fi; \
+	mkdir -p "$(TLS_OUT)"; \
+	umask 077; \
+	if [ -f "$(TLS_OUT)/ca.pem" ] && [ ! -f "$(TLS_OUT)/ca.key" ]; then \
+		echo '$(TLS_OUT)/ca.key is missing: restore it to re-issue, or remove ca.pem to start a new CA (every Sentinel must then get the new ca.pem)'; \
+		exit 1; \
+	fi; \
+	if [ -f "$(TLS_OUT)/ca.key" ] && [ ! -f "$(TLS_OUT)/ca.pem" ]; then \
+		echo '$(TLS_OUT)/ca.pem is missing: restore it to re-issue, or remove ca.key to start a new CA (every Sentinel must then get the new ca.pem)'; \
+		exit 1; \
+	fi; \
+	if [ ! -f "$(TLS_OUT)/ca.pem" ]; then \
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+			-keyout "$(TLS_OUT)/ca.key" -out "$(TLS_OUT)/ca.pem" -days 3650 \
+			-subj "/CN=Aegis Lab CA" \
+			-addext basicConstraints=critical,CA:TRUE \
+			-addext keyUsage=critical,keyCertSign,cRLSign; \
+	fi; \
+	rm -f "$(TLS_OUT)/server.key" "$(TLS_OUT)/server.pem"; \
+	openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+		-keyout "$(TLS_OUT)/server.key" -out "$(TLS_OUT)/server.csr" \
+		-subj "/CN=aegis-orchestrator" \
+		-addext "subjectAltName=$(TLS_SAN)" \
+		-addext extendedKeyUsage=serverAuth; \
+	openssl x509 -req -in "$(TLS_OUT)/server.csr" \
+		-CA "$(TLS_OUT)/ca.pem" -CAkey "$(TLS_OUT)/ca.key" \
+		-set_serial 0x$$(openssl rand -hex 16) -days $(TLS_DAYS) \
+		-copy_extensions copyall -out "$(TLS_OUT)/server.pem"; \
+	rm "$(TLS_OUT)/server.csr"; \
+	chmod 600 "$(TLS_OUT)/ca.key"; \
+	chmod 640 "$(TLS_OUT)/server.key"; \
+	chmod 644 "$(TLS_OUT)/ca.pem" "$(TLS_OUT)/server.pem"; \
+	echo; \
+	echo 'Orchestrator: set AEGIS_TLS_CERT=$(TLS_OUT)/server.pem and AEGIS_TLS_KEY=$(TLS_OUT)/server.key'; \
+	echo 'Sentinels:    copy $(TLS_OUT)/ca.pem to each endpoint and set tls_ca_path to it'; \
+	echo 'Move $(TLS_OUT)/ca.key offline: it is only needed to issue new certificates'
 
 help: ## Show help for each make command
 	@echo 'Makefile commands:'

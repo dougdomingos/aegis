@@ -54,6 +54,7 @@ func (handler *RuleHandler) RegisterRoutes(r chi.Router) {
 //	@Param body body schemas.CreateRuleSchema true "Rule"
 //	@Success 201 {object} schemas.RuleOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules [post]
 func (handler *RuleHandler) Create(w http.ResponseWriter, r *http.Request) {
 	policyID, ok := parsePolicyID(w, r, "policyID")
@@ -98,6 +99,7 @@ func (handler *RuleHandler) Create(w http.ResponseWriter, r *http.Request) {
 //	@Param value query string false "Rule value"
 //	@Success 200 {array} schemas.RuleOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules [get]
 func (handler *RuleHandler) List(w http.ResponseWriter, r *http.Request) {
 	policyID, ok := parsePolicyID(w, r, "policyID")
@@ -141,6 +143,7 @@ func (handler *RuleHandler) List(w http.ResponseWriter, r *http.Request) {
 //	@Param ruleID path int true "Rule ID"
 //	@Success 200 {object} schemas.RuleOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules/{ruleID} [get]
 func (handler *RuleHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	policyID, ruleID, ok := parseScopedRuleID(w, r)
@@ -178,6 +181,7 @@ func (handler *RuleHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 //	@Param body body schemas.UpdateRuleSchema true "Rule"
 //	@Success 200 {object} schemas.RuleOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules/{ruleID} [patch]
 func (handler *RuleHandler) Update(w http.ResponseWriter, r *http.Request) {
 	policyID, ruleID, ok := parseScopedRuleID(w, r)
@@ -219,6 +223,7 @@ func (handler *RuleHandler) Update(w http.ResponseWriter, r *http.Request) {
 //	@Param ruleID path int true "Rule ID"
 //	@Success 204
 //	@Failure 400,404,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules/{ruleID} [delete]
 func (handler *RuleHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	policyID, ruleID, ok := parseScopedRuleID(w, r)

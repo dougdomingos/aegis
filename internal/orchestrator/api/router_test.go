@@ -23,6 +23,9 @@ import (
 // labKey is the 32-byte shared lab key used across the router tests.
 var labKey = []byte("0123456789abcdef0123456789abcdef")
 
+// adminPassword is the admin password configured in the router tests.
+const adminPassword = "correct-horse-battery"
+
 func TestNewRouter_WithImportedMachines_ListsMachines(t *testing.T) {
 	router := arrangeRouterTest(t)
 
@@ -169,6 +172,47 @@ func TestNewRouter_WithMetricsRequest_ReturnsStatus200(t *testing.T) {
 	}
 }
 
+func TestNewRouter_AdminRouteWithoutToken_Returns401(t *testing.T) {
+	router := arrangeUnauthenticatedRouterTest(t)
+
+	rec := serveJSON(router, http.MethodGet, "/machines", nil)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("expected status code %d, got %d", http.StatusUnauthorized, rec.Code)
+	}
+}
+
+func TestNewRouter_HeartbeatWithoutAdminToken_IsNotBlocked(t *testing.T) {
+	router := arrangeUnauthenticatedRouterTest(t)
+	token, _, err := auth.SignSessionToken(1, "sign-secret", time.Hour, time.Now())
+	if err != nil {
+		t.Fatalf("failed to sign a session token: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/machines/heartbeat", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code == http.StatusUnauthorized && strings.Contains(rec.Body.String(), "authentication required") {
+		t.Errorf("expected the heartbeat to bypass the admin token check, got: %s", rec.Body.String())
+	}
+}
+
+func TestNewRouter_LoginThenAdminRoute_Returns200(t *testing.T) {
+	router := arrangeUnauthenticatedRouterTest(t)
+	token := loginAsAdmin(t, router)
+
+	req := httptest.NewRequest(http.MethodGet, "/machines", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected status code %d, got %d", http.StatusOK, rec.Code)
+	}
+}
+
 // initiateChallenge starts an authentication challenge for the provided IP and
 // returns the issued nonce.
 func initiateChallenge(t *testing.T, router http.Handler, ip string) string {
@@ -237,8 +281,17 @@ func TestNewRuntime_WithDiscoveryDisabled_ListDerivedReturns200(t *testing.T) {
 }
 
 // arrangeRouterTest builds a router over a migrated in-memory database seeded
-// with the single unlinked machine lcc1-011 through the import route.
+// with the single unlinked machine lcc1-011 through the import route. Every
+// request it serves without an Authorization header carries an admin token.
 func arrangeRouterTest(t *testing.T) http.Handler {
+	t.Helper()
+
+	return withAdminToken(t, arrangeUnauthenticatedRouterTest(t))
+}
+
+// arrangeUnauthenticatedRouterTest builds the same router as
+// arrangeRouterTest without adding an admin token to its requests.
+func arrangeUnauthenticatedRouterTest(t *testing.T) http.Handler {
 	t.Helper()
 
 	db, err := sql.Open("sqlite", "file::memory:?mode=memory&cache=shared&_pragma=foreign_keys(ON)")
@@ -256,6 +309,8 @@ func arrangeRouterTest(t *testing.T) http.Handler {
 		SessionSecret:  "sign-secret",
 		SessionTTL:     24 * time.Hour,
 		StalenessGrace: 90 * time.Second,
+		AdminUsername:  "admin",
+		AdminPassword:  []byte(adminPassword),
 	}
 
 	router, err := api.NewRouter(db, cfg)
@@ -263,7 +318,7 @@ func arrangeRouterTest(t *testing.T) http.Handler {
 		t.Fatalf("expected no error, got: %v", err)
 	}
 
-	if rec := importMachines(router, "ip,name,lab\n10.0.1.11,lcc1-011,\n"); rec.Code != http.StatusOK {
+	if rec := importMachines(withAdminToken(t, router), "ip,name,lab\n10.0.1.11,lcc1-011,\n"); rec.Code != http.StatusOK {
 		t.Fatalf("failed to seed machines: status code %d", rec.Code)
 	}
 
@@ -302,6 +357,8 @@ func arrangeConfig() *config.Config {
 		SessionSecret:  "sign-secret",
 		SessionTTL:     24 * time.Hour,
 		StalenessGrace: 90 * time.Second,
+		AdminUsername:  "admin",
+		AdminPassword:  []byte(adminPassword),
 	}
 }
 
@@ -325,6 +382,7 @@ func arrangeDiscoveryRuntimeTest(t *testing.T, cfg *config.Config) (*api.Runtime
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
+	runtime.HTTP = withAdminToken(t, runtime.HTTP)
 
 	rec := serveJSON(runtime.HTTP, http.MethodPost, "/policies", map[string]any{"name": "lab", "type": "WHITELIST"})
 	if rec.Code != http.StatusCreated {
@@ -348,4 +406,38 @@ func arrangeDiscoveryRuntimeTest(t *testing.T, cfg *config.Config) (*api.Runtime
 	}
 
 	return runtime, fmt.Sprintf("%s/%d", rulesEndpoint, rule.ID)
+}
+
+// loginAsAdmin logs in through the router with the configured admin
+// credentials and returns the issued bearer token.
+func loginAsAdmin(t *testing.T, router http.Handler) string {
+	t.Helper()
+
+	rec := serveJSON(router, http.MethodPost, "/auth/login", schemas.LoginSchema{Username: "admin", Password: adminPassword})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("failed to log in: status code %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var out schemas.LoginOutputSchema
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("failed to decode login response: %v", err)
+	}
+
+	return out.Token
+}
+
+// withAdminToken logs in as the admin once and wraps router so every request
+// without an Authorization header carries the admin token.
+func withAdminToken(t *testing.T, router http.Handler) http.Handler {
+	t.Helper()
+
+	token := loginAsAdmin(t, router)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+
+		router.ServeHTTP(w, r)
+	})
 }

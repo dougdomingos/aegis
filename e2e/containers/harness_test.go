@@ -5,6 +5,7 @@ package containers
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"dougdomingos.com/aegis/internal/common/schemas"
+	"dougdomingos.com/aegis/internal/common/tlstest"
 	mobycontainer "github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
@@ -55,11 +57,20 @@ const (
 	// sessionSecret is the HMAC signing secret given to the Orchestrator.
 	sessionSecret = "e2e-session-secret"
 
+	// adminPassword is the admin password the harness logs in with.
+	adminPassword = "e2e-admin-password"
+
 	// labKeyPath is the in-container path of the shared lab key file.
 	labKeyPath = "/etc/aegis/lab.key"
 
 	// sentinelConfigPath is the in-container path of the Sentinel JSON config.
 	sentinelConfigPath = "/etc/aegis/sentinel.json"
+
+	// tlsCertPath, tlsKeyPath and tlsCAPath are the in-container paths of the
+	// Orchestrator certificate, its private key and the CA the Sentinel trusts.
+	tlsCertPath = "/etc/aegis/tls/server.pem"
+	tlsKeyPath  = "/etc/aegis/tls/server.key"
+	tlsCAPath   = "/etc/aegis/tls/ca.pem"
 
 	// readyTimeout caps how long a fleet member may take to reach its expected
 	// state.
@@ -82,6 +93,15 @@ const dockerEmbeddedDNS = "127.0.0.11"
 
 // e2eImage is the reference (repo:tag) of the image built by TestMain.
 var e2eImage string
+
+// labTLS is the certificate bundle the Orchestrator serves and the Sentinels
+// trust. otherTLS shares its SAN but has a different CA, so a Sentinel
+// trusting it must reject the Orchestrator.
+var labTLS, otherTLS *tlstest.Bundle
+
+// hostHTTPClient is the test host's HTTPS client. It trusts the lab CA and
+// verifies against the Orchestrator IP SAN while dialing a mapped port.
+var hostHTTPClient *http.Client
 
 // TestMain builds the single Aegis image once and runs the suite.
 func TestMain(m *testing.M) {
@@ -107,6 +127,22 @@ func TestMain(m *testing.M) {
 	}
 
 	e2eImage = ref
+
+	if labTLS, err = tlstest.New(orchestratorIP); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: failed to generate the lab TLS bundle: %v\n", err)
+		os.Exit(1)
+	}
+
+	if otherTLS, err = tlstest.New(orchestratorIP); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: failed to generate the untrusted TLS bundle: %v\n", err)
+		os.Exit(1)
+	}
+
+	hostHTTPClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    labTLS.CertPool(),
+		ServerName: orchestratorIP,
+	}}}
 
 	os.Exit(m.Run())
 }
@@ -160,7 +196,7 @@ type orchestratorOptions struct {
 
 // startOrchestrator boots the real Orchestrator container on the fleet network
 // with the planned static IP, the injected lab key and its API port published
-// to the host, waits for it to serve /machines, then imports the machines
+// to the host, waits for it to serve /health, then imports the machines
 // registry with no labs so each test links its own groups.
 func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) testcontainers.Container {
 	t.Helper()
@@ -170,6 +206,9 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 		"AEGIS_SESSION_SECRET": sessionSecret,
 		"AEGIS_DB":             "/home/nonroot/aegis.db",
 		"AEGIS_GRPC_ADDR":      ":9090",
+		"AEGIS_TLS_CERT":       tlsCertPath,
+		"AEGIS_TLS_KEY":        tlsKeyPath,
+		"AEGIS_ADMIN_PASSWORD": adminPassword,
 		// Discovery is off by default, so no test but the discovery one
 		// starts Chromium; that test turns it back on.
 		"AEGIS_DISCOVERY_ENABLED": "false",
@@ -184,10 +223,13 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 		testcontainers.WithEnv(env),
 		testcontainers.WithFiles(
 			injectedFile(labKeyPath, validLabKeyHex+"\n"),
+			injectedFile(tlsCertPath, string(labTLS.CertPEM)),
+			injectedFile(tlsKeyPath, string(labTLS.KeyPEM)),
 		),
 		testcontainers.WithExposedPorts(orchestratorPort, orchestratorGRPCPort),
 		testcontainers.WithWaitStrategyAndDeadline(readyTimeout,
-			wait.ForHTTP("/machines").WithPort(orchestratorPort)),
+			wait.ForHTTP("/health").WithPort(orchestratorPort).
+				WithTLS(true, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: labTLS.CertPool(), ServerName: orchestratorIP})),
 		tcnetwork.WithNetwork(resolvableDomains, f.network),
 		withStaticIP(f.network.Name, orchestratorIP),
 	)
@@ -217,10 +259,7 @@ func (f *fleet) importRegistry(t *testing.T) {
 		registry += fmt.Sprintf("%s,%s,\n", sentinelIP(i), machineName(i))
 	}
 
-	resp, err := http.Post(f.orchestratorEndpoint(t)+"/machines/import", "text/csv", strings.NewReader(registry))
-	if err != nil {
-		t.Fatalf("failed to import the machines registry: %v", err)
-	}
+	resp := f.adminRequest(t, http.MethodPost, "/machines/import", "text/csv", strings.NewReader(registry))
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
@@ -233,17 +272,7 @@ func (f *fleet) importRegistry(t *testing.T) {
 func (f *fleet) machines(t *testing.T) map[string]schemas.MachineOutputSchema {
 	t.Helper()
 
-	ctx := context.Background()
-
-	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "http")
-	if err != nil {
-		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
-	}
-
-	resp, err := http.Get(endpoint + "/machines")
-	if err != nil {
-		t.Fatalf("failed to list the machines: %v", err)
-	}
+	resp := f.adminRequest(t, http.MethodGet, "/machines", "", nil)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
@@ -309,6 +338,10 @@ type sentinelOptions struct {
 	// heartbeatInterval is injected as the Sentinel heartbeat_interval field
 	// when non-empty.
 	heartbeatInterval string
+
+	// caPEM is the CA the Sentinel trusts, injected at tlsCAPath. Empty means
+	// the lab CA.
+	caPEM []byte
 }
 
 // startSentinel boots the real Sentinel container with the planned static IP
@@ -319,20 +352,25 @@ func (f *fleet) startSentinel(t *testing.T, index int, labKeyHex string, opts ..
 	t.Helper()
 
 	interval := ""
+	caPEM := labTLS.CAPEM
 	for _, opt := range opts {
+		if len(opt.caPEM) > 0 {
+			caPEM = opt.caPEM
+		}
 		if opt.heartbeatInterval != "" {
 			interval = fmt.Sprintf(", \"heartbeat_interval\": %q", opt.heartbeatInterval)
 		}
 	}
 
 	config := fmt.Sprintf(
-		`{"orchestrator_url": "http://%s:8080", "lab_key_path": %q, "propagation_address": "%s:9090", "rules_state_path": %q, "dns_upstream_servers": [%q]%s}`,
-		orchestratorIP, labKeyPath, orchestratorIP, rulesStatePath, dockerEmbeddedDNS, interval)
+		`{"orchestrator_url": "https://%s:8080", "tls_ca_path": %q, "lab_key_path": %q, "propagation_address": "%s:9090", "rules_state_path": %q, "dns_upstream_servers": [%q]%s}`,
+		orchestratorIP, tlsCAPath, labKeyPath, orchestratorIP, rulesStatePath, dockerEmbeddedDNS, interval)
 
 	c, err := testcontainers.Run(context.Background(), e2eImage,
 		testcontainers.WithEntrypoint("/usr/local/bin/aegis-sentinel", "--config", sentinelConfigPath),
 		testcontainers.WithFiles(
 			injectedFile(labKeyPath, labKeyHex+"\n"),
+			injectedFile(tlsCAPath, string(caPEM)),
 			injectedFile(sentinelConfigPath, config),
 		),
 		testcontainers.WithHostConfigModifier(func(hc *mobycontainer.HostConfig) {
@@ -517,7 +555,7 @@ func (f *fleet) postHeartbeat(t *testing.T, token string) int {
 
 	ctx := context.Background()
 
-	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "http")
+	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "https")
 	if err != nil {
 		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
 	}
@@ -531,7 +569,7 @@ func (f *fleet) postHeartbeat(t *testing.T, token string) int {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hostHTTPClient.Do(req)
 	if err != nil {
 		t.Fatalf("heartbeat request failed: %v", err)
 	}
@@ -624,7 +662,7 @@ func (h *sentinelHandle) waitForExitCode(t *testing.T, want int, timeout time.Du
 func (f *fleet) orchestratorEndpoint(t *testing.T) string {
 	t.Helper()
 
-	endpoint, err := f.orchestrator.PortEndpoint(context.Background(), orchestratorPort, "http")
+	endpoint, err := f.orchestrator.PortEndpoint(context.Background(), orchestratorPort, "https")
 	if err != nil {
 		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
 	}
@@ -647,17 +685,7 @@ func (f *fleet) doJSON(t *testing.T, method, path string, body any, out any) {
 		payload = encoded
 	}
 
-	request, err := http.NewRequestWithContext(context.Background(), method, f.orchestratorEndpoint(t)+path, bytes.NewReader(payload))
-	if err != nil {
-		t.Fatalf("failed to build the %s %s request: %v", method, path, err)
-	}
-
-	request.Header.Set("Content-Type", "application/json")
-
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatalf("the %s %s request failed: %v", method, path, err)
-	}
+	response := f.adminRequest(t, method, path, "application/json", bytes.NewReader(payload))
 	defer response.Body.Close()
 
 	raw, err := io.ReadAll(response.Body)
@@ -823,4 +851,56 @@ func (f *fleet) waitForPropagation(t *testing.T, ip string, want string, conditi
 
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// login exchanges the harness admin credentials for a bearer token through
+// POST /auth/login on the running Orchestrator.
+func (f *fleet) login(t *testing.T) string {
+	t.Helper()
+
+	body, err := json.Marshal(schemas.LoginSchema{Username: "admin", Password: adminPassword})
+	if err != nil {
+		t.Fatalf("failed to encode the login payload: %v", err)
+	}
+
+	resp, err := hostHTTPClient.Post(f.orchestratorEndpoint(t)+"/auth/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("the login request failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+
+	var out schemas.LoginOutputSchema
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("failed to decode the login response: %v", err)
+	}
+
+	return out.Token
+}
+
+// adminRequest sends one admin API request with a fresh admin token and
+// returns the response for the caller to close. It logs in on every call
+// because some tests shorten the session TTL, which the admin token shares.
+func (f *fleet) adminRequest(t *testing.T, method, path, contentType string, body io.Reader) *http.Response {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(context.Background(), method, f.orchestratorEndpoint(t)+path, body)
+	if err != nil {
+		t.Fatalf("failed to build the %s %s request: %v", method, path, err)
+	}
+
+	request.Header.Set("Authorization", "Bearer "+f.login(t))
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+
+	response, err := hostHTTPClient.Do(request)
+	if err != nil {
+		t.Fatalf("the %s %s request failed: %v", method, path, err)
+	}
+
+	return response
 }

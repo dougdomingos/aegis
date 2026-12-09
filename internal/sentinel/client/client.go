@@ -4,6 +4,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"dougdomingos.com/aegis/internal/sentinel/identity"
 	"dougdomingos.com/aegis/pkg/pb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
@@ -64,7 +66,9 @@ type Client struct {
 // New creates a Client for the Orchestrator API at the provided base URL and
 // gRPC propagation address. Hostnames are resolved through resolver for both
 // the REST and the gRPC connections; a nil resolver uses the system resolver.
-func New(baseURL *url.URL, propagationAddress string, labKey []byte, timeout time.Duration, resolver *net.Resolver, logger *slog.Logger) (*Client, error) {
+// A non-nil tlsConfig secures both connections with TLS (each one gets its own
+// clone); a nil tlsConfig keeps them in plaintext.
+func New(baseURL *url.URL, propagationAddress string, labKey []byte, timeout time.Duration, tlsConfig *tls.Config, resolver *net.Resolver, logger *slog.Logger) (*Client, error) {
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
@@ -73,6 +77,12 @@ func New(baseURL *url.URL, propagationAddress string, labKey []byte, timeout tim
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = dialer.DialContext
+
+	transportCredentials := credentials.TransportCredentials(insecure.NewCredentials())
+	if tlsConfig != nil {
+		transport.TLSClientConfig = tlsConfig.Clone()
+		transportCredentials = credentials.NewTLS(tlsConfig.Clone())
+	}
 
 	host, port, err := net.SplitHostPort(propagationAddress)
 	if err != nil {
@@ -89,7 +99,7 @@ func New(baseURL *url.URL, propagationAddress string, labKey []byte, timeout tim
 		grpc.WithContextDialer(func(ctx context.Context, address string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "tcp", address)
 		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(transportCredentials),
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallRecvMsgSize(maxMessageSize),
 			grpc.MaxCallSendMsgSize(maxMessageSize),

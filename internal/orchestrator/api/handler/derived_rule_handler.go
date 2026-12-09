@@ -46,6 +46,7 @@ func (handler *DerivedRuleHandler) RegisterRoutes(r chi.Router) {
 //	@Param ruleID path int true "Rule ID"
 //	@Success 200 {object} schemas.DerivedRulesOutputSchema
 //	@Failure 400,404,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules/{ruleID}/derived [get]
 func (handler *DerivedRuleHandler) List(w http.ResponseWriter, r *http.Request) {
 	policyID, ruleID, ok := parseScopedRuleID(w, r)
@@ -75,6 +76,7 @@ func (handler *DerivedRuleHandler) List(w http.ResponseWriter, r *http.Request) 
 //	@Param derivedID path int true "Derived rule ID"
 //	@Success 204
 //	@Failure 400,404,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules/{ruleID}/derived/{derivedID} [delete]
 func (handler *DerivedRuleHandler) Exclude(w http.ResponseWriter, r *http.Request) {
 	policyID, ruleID, ok := parseScopedRuleID(w, r)
@@ -109,6 +111,7 @@ func (handler *DerivedRuleHandler) Exclude(w http.ResponseWriter, r *http.Reques
 //	@Param ruleID path int true "Rule ID"
 //	@Success 202
 //	@Failure 400,404,409,503 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID}/rules/{ruleID}/discover [post]
 func (handler *DerivedRuleHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 	policyID, ruleID, ok := parseScopedRuleID(w, r)

@@ -62,6 +62,7 @@ func (handler *MachineHandler) RegisterRoutes(r chi.Router) {
 //	@Tags Machines
 //	@ID listMachines
 //	@Success 200 {array} schemas.MachineOutputSchema
+//	@Security BearerAuth
 //	@Router /machines [get]
 func (handler *MachineHandler) List(w http.ResponseWriter, r *http.Request) {
 	machines, err := handler.service.ListMachines(r.Context())
@@ -87,6 +88,7 @@ func (handler *MachineHandler) List(w http.ResponseWriter, r *http.Request) {
 //	@Param id path int true "Machine ID"
 //	@Success 200 {object} schemas.PropagationOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /machines/{id}/propagation [get]
 func (handler *MachineHandler) GetPropagationStatus(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseMachineID(w, r, "id")
@@ -169,6 +171,7 @@ func (handler *MachineHandler) Heartbeat(w http.ResponseWriter, r *http.Request)
 //	@Param body body string true "CSV"
 //	@Success 200 {object} schemas.MachineImportOutputSchema
 //	@Failure 400,413 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /machines/import [post]
 func (handler *MachineHandler) Import(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, maxImportBytes)
@@ -198,6 +201,7 @@ func (handler *MachineHandler) Import(w http.ResponseWriter, r *http.Request) {
 //	@Param id path int true "Machine ID"
 //	@Success 204
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /machines/{id} [delete]
 func (handler *MachineHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseMachineID(w, r, "id")

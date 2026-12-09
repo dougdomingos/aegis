@@ -61,6 +61,7 @@ func (handler *GroupHandler) RegisterRoutes(r chi.Router) {
 //	@Param body body schemas.CreateGroupSchema true "Group"
 //	@Success 201 {object} schemas.GroupOutputSchema
 //	@Failure 400,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups [post]
 func (handler *GroupHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var payload schemas.CreateGroupSchema
@@ -87,6 +88,7 @@ func (handler *GroupHandler) Create(w http.ResponseWriter, r *http.Request) {
 //	@Tags Groups
 //	@ID listGroups
 //	@Success 200 {array} schemas.GroupOutputSchema
+//	@Security BearerAuth
 //	@Router /groups [get]
 func (handler *GroupHandler) List(w http.ResponseWriter, r *http.Request) {
 	groups, err := handler.service.ListAllGroups(r.Context())
@@ -110,6 +112,7 @@ func (handler *GroupHandler) List(w http.ResponseWriter, r *http.Request) {
 //	@Param name path string true "Group name"
 //	@Success 200 {object} schemas.GroupOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name} [get]
 func (handler *GroupHandler) GetByName(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
@@ -140,6 +143,7 @@ func (handler *GroupHandler) GetByName(w http.ResponseWriter, r *http.Request) {
 //	@Param name path string true "Group name"
 //	@Success 200 {array} schemas.MachineOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name}/machines [get]
 func (handler *GroupHandler) ListMachines(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
@@ -168,6 +172,7 @@ func (handler *GroupHandler) ListMachines(w http.ResponseWriter, r *http.Request
 //	@Param body body schemas.ChangeGroupNameSchema true "Names"
 //	@Success 200 {object} schemas.GroupOutputSchema
 //	@Failure 400,404,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/rename [patch]
 func (handler *GroupHandler) Rename(w http.ResponseWriter, r *http.Request) {
 	var payload schemas.ChangeGroupNameSchema
@@ -198,6 +203,7 @@ func (handler *GroupHandler) Rename(w http.ResponseWriter, r *http.Request) {
 //	@Param name path string true "Group name"
 //	@Success 204
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name} [delete]
 func (handler *GroupHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	payload := schemas.RemoveGroupSchema{Name: chi.URLParam(r, "name")}
@@ -225,6 +231,7 @@ func (handler *GroupHandler) Delete(w http.ResponseWriter, r *http.Request) {
 //	@Param body body schemas.LinkMachineToGroupSchema true "Machine"
 //	@Success 200 {object} schemas.MachineOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name}/machines [post]
 func (handler *GroupHandler) LinkMachine(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
@@ -258,6 +265,7 @@ func (handler *GroupHandler) LinkMachine(w http.ResponseWriter, r *http.Request)
 //	@Param machineID path int true "Machine ID"
 //	@Success 200 {object} schemas.MachineOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name}/machines/{machineID} [delete]
 func (handler *GroupHandler) UnlinkMachine(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
@@ -291,6 +299,7 @@ func (handler *GroupHandler) UnlinkMachine(w http.ResponseWriter, r *http.Reques
 //	@Param body body schemas.LinkPolicyToGroupSchema true "Policy"
 //	@Success 200 {object} schemas.GroupOutputSchema
 //	@Failure 400,404,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name}/policy [post]
 func (handler *GroupHandler) LinkPolicy(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
@@ -325,6 +334,7 @@ func (handler *GroupHandler) LinkPolicy(w http.ResponseWriter, r *http.Request) 
 //	@Param name path string true "Group name"
 //	@Success 200 {object} schemas.GroupOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /groups/{name}/policy [delete]
 func (handler *GroupHandler) UnlinkPolicy(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")

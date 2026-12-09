@@ -32,6 +32,10 @@ const (
 	// sshKeyPath is the throwaway key vm-up generates, relative to this package.
 	sshKeyPath = ".state/id_ed25519"
 
+	// adminPasswordPath is the admin password vm-up generates, relative to
+	// this package.
+	adminPasswordPath = ".state/admin.password"
+
 	// groupName is the group holding the Sentinel during a scenario.
 	groupName = "vm-lab"
 
@@ -52,7 +56,7 @@ const (
 func TestMain(m *testing.M) {
 	client := http.Client{Timeout: 3 * time.Second}
 
-	response, err := client.Get(orchestratorURL + "/machines")
+	response, err := client.Get(orchestratorURL + "/health")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vm: the lab is not reachable (%v); run \"make vm-up\" first\n", err)
 		os.Exit(1)
@@ -276,6 +280,7 @@ func doJSON(t *testing.T, method, path string, body, out any) {
 	}
 
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+adminToken(t))
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
@@ -306,6 +311,13 @@ func deleteIgnoringStatus(path string) {
 	if err != nil {
 		return
 	}
+
+	token, err := login()
+	if err != nil {
+		return
+	}
+
+	request.Header.Set("Authorization", "Bearer "+token)
 
 	if response, err := http.DefaultClient.Do(request); err == nil {
 		response.Body.Close()
@@ -348,4 +360,48 @@ func waitForPropagation(t *testing.T, want string, condition func(schemas.Propag
 
 		time.Sleep(pollInterval)
 	}
+}
+
+// login exchanges the admin password vm-up generated for a bearer token.
+func login() (string, error) {
+	password, err := os.ReadFile(adminPasswordPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read the admin password: %w", err)
+	}
+
+	body, err := json.Marshal(map[string]string{"username": "admin", "password": strings.TrimSpace(string(password))})
+	if err != nil {
+		return "", fmt.Errorf("failed to encode the login payload: %w", err)
+	}
+
+	response, err := http.Post(orchestratorURL+"/auth/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("the login request failed: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("login status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+
+	var out struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&out); err != nil {
+		return "", fmt.Errorf("failed to decode the login response: %w", err)
+	}
+
+	return out.Token, nil
+}
+
+// adminToken logs in as the admin and fails the test when it cannot.
+func adminToken(t *testing.T) string {
+	t.Helper()
+
+	token, err := login()
+	if err != nil {
+		t.Fatalf("failed to log in: %v", err)
+	}
+
+	return token
 }

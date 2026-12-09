@@ -3,6 +3,10 @@
 # Propagations happen in bursts (typically once per exam), so the series stay
 # flat between them. Query with a long range (for example increase(...[1d]))
 # rather than a short rate() window.
+#
+# This sample scrapes over plain HTTP, so it only fits an Orchestrator running
+# with AEGIS_TLS_REQUIRED=false. For a TLS Orchestrator, set scheme: https and a
+# tls_config with ca_file and server_name, as in docs/setting-up-the-orchestrator.md.
 global:
   scrape_interval: 15s
 
