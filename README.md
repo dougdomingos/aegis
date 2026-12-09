@@ -87,6 +87,9 @@ To run the Orchestrator and Prometheus with Docker Compose, see
 The Orchestrator reads environment variables, documented in `.env.example`.
 `AEGIS_GRPC_ADDR` is the address the gRPC propagation server binds to
 (default `:9090`).
+`AEGIS_TLS_CERT` and `AEGIS_TLS_KEY` are the PEM certificate and key the REST and
+gRPC servers use. They are required unless `AEGIS_TLS_REQUIRED` is `false`
+(default `true`), which serves plain HTTP and gRPC.
 
 ### Sentinel configuration
 
@@ -94,6 +97,15 @@ To install a Sentinel on a lab machine, see
 [Setting Up the Sentinels](docs/setting-up-the-sentinels.md).
 
 The Sentinel reads a JSON file, documented in `examples/sentinel.config.json`.
+Three fields control TLS to the Orchestrator:
+
+- `tls_ca_path`: the PEM file with the CA that signed the Orchestrator's
+  certificate. Required when `orchestrator_url` is `https://`.
+- `tls_server_name`: the name to check in the certificate instead of the host in
+  the address. Optional.
+- `allow_insecure`: the string `"true"` or `"false"`. Defaults to `"false"`. When
+  `"true"`, an `http://` address is accepted and TLS is off.
+
 Propagation is controlled by two optional fields:
 
 - `propagation_address`: the `host:port` of the Orchestrator's gRPC propagation
