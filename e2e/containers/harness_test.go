@@ -5,6 +5,7 @@ package containers
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"dougdomingos.com/aegis/internal/common/schemas"
+	"dougdomingos.com/aegis/internal/common/tlstest"
 	mobycontainer "github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
@@ -61,6 +63,12 @@ const (
 	// sentinelConfigPath is the in-container path of the Sentinel JSON config.
 	sentinelConfigPath = "/etc/aegis/sentinel.json"
 
+	// tlsCertPath, tlsKeyPath and tlsCAPath are the in-container paths of the
+	// Orchestrator certificate, its private key and the CA the Sentinel trusts.
+	tlsCertPath = "/etc/aegis/tls/server.pem"
+	tlsKeyPath  = "/etc/aegis/tls/server.key"
+	tlsCAPath   = "/etc/aegis/tls/ca.pem"
+
 	// readyTimeout caps how long a fleet member may take to reach its expected
 	// state.
 	readyTimeout = 60 * time.Second
@@ -82,6 +90,15 @@ const dockerEmbeddedDNS = "127.0.0.11"
 
 // e2eImage is the reference (repo:tag) of the image built by TestMain.
 var e2eImage string
+
+// labTLS is the certificate bundle the Orchestrator serves and the Sentinels
+// trust. otherTLS shares its SAN but has a different CA, so a Sentinel
+// trusting it must reject the Orchestrator.
+var labTLS, otherTLS *tlstest.Bundle
+
+// hostHTTPClient is the test host's HTTPS client. It trusts the lab CA and
+// verifies against the Orchestrator IP SAN while dialing a mapped port.
+var hostHTTPClient *http.Client
 
 // TestMain builds the single Aegis image once and runs the suite.
 func TestMain(m *testing.M) {
@@ -107,6 +124,22 @@ func TestMain(m *testing.M) {
 	}
 
 	e2eImage = ref
+
+	if labTLS, err = tlstest.New(orchestratorIP); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: failed to generate the lab TLS bundle: %v\n", err)
+		os.Exit(1)
+	}
+
+	if otherTLS, err = tlstest.New(orchestratorIP); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e: failed to generate the untrusted TLS bundle: %v\n", err)
+		os.Exit(1)
+	}
+
+	hostHTTPClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		RootCAs:    labTLS.CertPool(),
+		ServerName: orchestratorIP,
+	}}}
 
 	os.Exit(m.Run())
 }
@@ -170,6 +203,8 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 		"AEGIS_SESSION_SECRET": sessionSecret,
 		"AEGIS_DB":             "/home/nonroot/aegis.db",
 		"AEGIS_GRPC_ADDR":      ":9090",
+		"AEGIS_TLS_CERT":       tlsCertPath,
+		"AEGIS_TLS_KEY":        tlsKeyPath,
 		// Discovery is off by default, so no test but the discovery one
 		// starts Chromium; that test turns it back on.
 		"AEGIS_DISCOVERY_ENABLED": "false",
@@ -184,10 +219,13 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 		testcontainers.WithEnv(env),
 		testcontainers.WithFiles(
 			injectedFile(labKeyPath, validLabKeyHex+"\n"),
+			injectedFile(tlsCertPath, string(labTLS.CertPEM)),
+			injectedFile(tlsKeyPath, string(labTLS.KeyPEM)),
 		),
 		testcontainers.WithExposedPorts(orchestratorPort, orchestratorGRPCPort),
 		testcontainers.WithWaitStrategyAndDeadline(readyTimeout,
-			wait.ForHTTP("/machines").WithPort(orchestratorPort)),
+			wait.ForHTTP("/machines").WithPort(orchestratorPort).
+				WithTLS(true, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: labTLS.CertPool(), ServerName: orchestratorIP})),
 		tcnetwork.WithNetwork(resolvableDomains, f.network),
 		withStaticIP(f.network.Name, orchestratorIP),
 	)
@@ -217,7 +255,7 @@ func (f *fleet) importRegistry(t *testing.T) {
 		registry += fmt.Sprintf("%s,%s,\n", sentinelIP(i), machineName(i))
 	}
 
-	resp, err := http.Post(f.orchestratorEndpoint(t)+"/machines/import", "text/csv", strings.NewReader(registry))
+	resp, err := hostHTTPClient.Post(f.orchestratorEndpoint(t)+"/machines/import", "text/csv", strings.NewReader(registry))
 	if err != nil {
 		t.Fatalf("failed to import the machines registry: %v", err)
 	}
@@ -235,12 +273,12 @@ func (f *fleet) machines(t *testing.T) map[string]schemas.MachineOutputSchema {
 
 	ctx := context.Background()
 
-	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "http")
+	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "https")
 	if err != nil {
 		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
 	}
 
-	resp, err := http.Get(endpoint + "/machines")
+	resp, err := hostHTTPClient.Get(endpoint + "/machines")
 	if err != nil {
 		t.Fatalf("failed to list the machines: %v", err)
 	}
@@ -309,6 +347,10 @@ type sentinelOptions struct {
 	// heartbeatInterval is injected as the Sentinel heartbeat_interval field
 	// when non-empty.
 	heartbeatInterval string
+
+	// caPEM is the CA the Sentinel trusts, injected at tlsCAPath. Empty means
+	// the lab CA.
+	caPEM []byte
 }
 
 // startSentinel boots the real Sentinel container with the planned static IP
@@ -319,20 +361,25 @@ func (f *fleet) startSentinel(t *testing.T, index int, labKeyHex string, opts ..
 	t.Helper()
 
 	interval := ""
+	caPEM := labTLS.CAPEM
 	for _, opt := range opts {
+		if len(opt.caPEM) > 0 {
+			caPEM = opt.caPEM
+		}
 		if opt.heartbeatInterval != "" {
 			interval = fmt.Sprintf(", \"heartbeat_interval\": %q", opt.heartbeatInterval)
 		}
 	}
 
 	config := fmt.Sprintf(
-		`{"orchestrator_url": "http://%s:8080", "lab_key_path": %q, "propagation_address": "%s:9090", "rules_state_path": %q, "dns_upstream_servers": [%q]%s}`,
-		orchestratorIP, labKeyPath, orchestratorIP, rulesStatePath, dockerEmbeddedDNS, interval)
+		`{"orchestrator_url": "https://%s:8080", "tls_ca_path": %q, "lab_key_path": %q, "propagation_address": "%s:9090", "rules_state_path": %q, "dns_upstream_servers": [%q]%s}`,
+		orchestratorIP, tlsCAPath, labKeyPath, orchestratorIP, rulesStatePath, dockerEmbeddedDNS, interval)
 
 	c, err := testcontainers.Run(context.Background(), e2eImage,
 		testcontainers.WithEntrypoint("/usr/local/bin/aegis-sentinel", "--config", sentinelConfigPath),
 		testcontainers.WithFiles(
 			injectedFile(labKeyPath, labKeyHex+"\n"),
+			injectedFile(tlsCAPath, string(caPEM)),
 			injectedFile(sentinelConfigPath, config),
 		),
 		testcontainers.WithHostConfigModifier(func(hc *mobycontainer.HostConfig) {
@@ -517,7 +564,7 @@ func (f *fleet) postHeartbeat(t *testing.T, token string) int {
 
 	ctx := context.Background()
 
-	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "http")
+	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "https")
 	if err != nil {
 		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
 	}
@@ -531,7 +578,7 @@ func (f *fleet) postHeartbeat(t *testing.T, token string) int {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hostHTTPClient.Do(req)
 	if err != nil {
 		t.Fatalf("heartbeat request failed: %v", err)
 	}
@@ -624,7 +671,7 @@ func (h *sentinelHandle) waitForExitCode(t *testing.T, want int, timeout time.Du
 func (f *fleet) orchestratorEndpoint(t *testing.T) string {
 	t.Helper()
 
-	endpoint, err := f.orchestrator.PortEndpoint(context.Background(), orchestratorPort, "http")
+	endpoint, err := f.orchestrator.PortEndpoint(context.Background(), orchestratorPort, "https")
 	if err != nil {
 		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
 	}
@@ -654,7 +701,7 @@ func (f *fleet) doJSON(t *testing.T, method, path string, body any, out any) {
 
 	request.Header.Set("Content-Type", "application/json")
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := hostHTTPClient.Do(request)
 	if err != nil {
 		t.Fatalf("the %s %s request failed: %v", method, path, err)
 	}

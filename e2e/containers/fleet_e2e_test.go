@@ -121,3 +121,22 @@ func TestFleetE2E_WrongLabKey_SentinelExitsRejectedWhileFleetStaysConnected(t *t
 		t.Errorf("machine %s status = %q, want DISCONNECTED", sentinelIP(2), got[sentinelIP(2)].Status)
 	}
 }
+
+func TestFleetE2E_SentinelWithUntrustedCA_ExitsWithoutAuthenticating(t *testing.T) {
+	f := newFleet(t, 1)
+	f.startOrchestrator(t)
+
+	untrusted := f.startSentinel(t, 0, validLabKeyHex, sentinelOptions{caPEM: otherTLS.CAPEM})
+	untrusted.waitForExitCode(t, 1, readyTimeout)
+
+	output := untrusted.logs(t)
+	if !strings.Contains(output, "certificate signed by unknown authority") {
+		t.Errorf("untrusted sentinel output is missing the x509 error;\nlogs:\n%s", output)
+	}
+
+	assertNoSecrets(t, output)
+
+	if got := f.machines(t)[sentinelIP(0)].Status; got == "CONNECTED" {
+		t.Errorf("machine %s status = %q, want not CONNECTED", sentinelIP(0), got)
+	}
+}
