@@ -57,6 +57,12 @@ const (
 	// sessionSecret is the HMAC signing secret given to the Orchestrator.
 	sessionSecret = "e2e-session-secret"
 
+	// adminPasswordPath is the in-container path of the admin password file.
+	adminPasswordPath = "/etc/aegis/admin.password"
+
+	// adminPassword is the admin password the harness logs in with.
+	adminPassword = "e2e-admin-password"
+
 	// labKeyPath is the in-container path of the shared lab key file.
 	labKeyPath = "/etc/aegis/lab.key"
 
@@ -193,18 +199,19 @@ type orchestratorOptions struct {
 
 // startOrchestrator boots the real Orchestrator container on the fleet network
 // with the planned static IP, the injected lab key and its API port published
-// to the host, waits for it to serve /machines, then imports the machines
+// to the host, waits for it to serve /health, then imports the machines
 // registry with no labs so each test links its own groups.
 func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) testcontainers.Container {
 	t.Helper()
 
 	env := map[string]string{
-		"AEGIS_LAB_KEY":        labKeyPath,
-		"AEGIS_SESSION_SECRET": sessionSecret,
-		"AEGIS_DB":             "/home/nonroot/aegis.db",
-		"AEGIS_GRPC_ADDR":      ":9090",
-		"AEGIS_TLS_CERT":       tlsCertPath,
-		"AEGIS_TLS_KEY":        tlsKeyPath,
+		"AEGIS_LAB_KEY":             labKeyPath,
+		"AEGIS_SESSION_SECRET":      sessionSecret,
+		"AEGIS_DB":                  "/home/nonroot/aegis.db",
+		"AEGIS_GRPC_ADDR":           ":9090",
+		"AEGIS_TLS_CERT":            tlsCertPath,
+		"AEGIS_TLS_KEY":             tlsKeyPath,
+		"AEGIS_ADMIN_PASSWORD_FILE": adminPasswordPath,
 		// Discovery is off by default, so no test but the discovery one
 		// starts Chromium; that test turns it back on.
 		"AEGIS_DISCOVERY_ENABLED": "false",
@@ -221,10 +228,11 @@ func (f *fleet) startOrchestrator(t *testing.T, opts ...orchestratorOptions) tes
 			injectedFile(labKeyPath, validLabKeyHex+"\n"),
 			injectedFile(tlsCertPath, string(labTLS.CertPEM)),
 			injectedFile(tlsKeyPath, string(labTLS.KeyPEM)),
+			injectedFile(adminPasswordPath, adminPassword+"\n"),
 		),
 		testcontainers.WithExposedPorts(orchestratorPort, orchestratorGRPCPort),
 		testcontainers.WithWaitStrategyAndDeadline(readyTimeout,
-			wait.ForHTTP("/machines").WithPort(orchestratorPort).
+			wait.ForHTTP("/health").WithPort(orchestratorPort).
 				WithTLS(true, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: labTLS.CertPool(), ServerName: orchestratorIP})),
 		tcnetwork.WithNetwork(resolvableDomains, f.network),
 		withStaticIP(f.network.Name, orchestratorIP),
@@ -255,10 +263,7 @@ func (f *fleet) importRegistry(t *testing.T) {
 		registry += fmt.Sprintf("%s,%s,\n", sentinelIP(i), machineName(i))
 	}
 
-	resp, err := hostHTTPClient.Post(f.orchestratorEndpoint(t)+"/machines/import", "text/csv", strings.NewReader(registry))
-	if err != nil {
-		t.Fatalf("failed to import the machines registry: %v", err)
-	}
+	resp := f.adminRequest(t, http.MethodPost, "/machines/import", "text/csv", strings.NewReader(registry))
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
@@ -271,17 +276,7 @@ func (f *fleet) importRegistry(t *testing.T) {
 func (f *fleet) machines(t *testing.T) map[string]schemas.MachineOutputSchema {
 	t.Helper()
 
-	ctx := context.Background()
-
-	endpoint, err := f.orchestrator.PortEndpoint(ctx, orchestratorPort, "https")
-	if err != nil {
-		t.Fatalf("failed to resolve the orchestrator endpoint: %v", err)
-	}
-
-	resp, err := hostHTTPClient.Get(endpoint + "/machines")
-	if err != nil {
-		t.Fatalf("failed to list the machines: %v", err)
-	}
+	resp := f.adminRequest(t, http.MethodGet, "/machines", "", nil)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
@@ -694,17 +689,7 @@ func (f *fleet) doJSON(t *testing.T, method, path string, body any, out any) {
 		payload = encoded
 	}
 
-	request, err := http.NewRequestWithContext(context.Background(), method, f.orchestratorEndpoint(t)+path, bytes.NewReader(payload))
-	if err != nil {
-		t.Fatalf("failed to build the %s %s request: %v", method, path, err)
-	}
-
-	request.Header.Set("Content-Type", "application/json")
-
-	response, err := hostHTTPClient.Do(request)
-	if err != nil {
-		t.Fatalf("the %s %s request failed: %v", method, path, err)
-	}
+	response := f.adminRequest(t, method, path, "application/json", bytes.NewReader(payload))
 	defer response.Body.Close()
 
 	raw, err := io.ReadAll(response.Body)
@@ -870,4 +855,56 @@ func (f *fleet) waitForPropagation(t *testing.T, ip string, want string, conditi
 
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// login exchanges the harness admin credentials for a bearer token through
+// POST /auth/login on the running Orchestrator.
+func (f *fleet) login(t *testing.T) string {
+	t.Helper()
+
+	body, err := json.Marshal(schemas.LoginSchema{Username: "admin", Password: adminPassword})
+	if err != nil {
+		t.Fatalf("failed to encode the login payload: %v", err)
+	}
+
+	resp, err := hostHTTPClient.Post(f.orchestratorEndpoint(t)+"/auth/login", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("the login request failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+
+	var out schemas.LoginOutputSchema
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("failed to decode the login response: %v", err)
+	}
+
+	return out.Token
+}
+
+// adminRequest sends one admin API request with a fresh admin token and
+// returns the response for the caller to close. It logs in on every call
+// because some tests shorten the session TTL, which the admin token shares.
+func (f *fleet) adminRequest(t *testing.T, method, path, contentType string, body io.Reader) *http.Response {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(context.Background(), method, f.orchestratorEndpoint(t)+path, body)
+	if err != nil {
+		t.Fatalf("failed to build the %s %s request: %v", method, path, err)
+	}
+
+	request.Header.Set("Authorization", "Bearer "+f.login(t))
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+
+	response, err := hostHTTPClient.Do(request)
+	if err != nil {
+		t.Fatalf("the %s %s request failed: %v", method, path, err)
+	}
+
+	return response
 }
