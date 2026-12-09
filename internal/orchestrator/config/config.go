@@ -3,6 +3,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -53,6 +54,18 @@ const (
 	// envTLSRequired is the environment variable toggling mandatory TLS. It
 	// defaults to true.
 	envTLSRequired = "AEGIS_TLS_REQUIRED"
+
+	// envAdminUsername is the environment variable holding the username of the
+	// admin account that may log in to the admin API.
+	envAdminUsername = "AEGIS_ADMIN_USERNAME"
+
+	// envAdminPasswordFile is the environment variable holding the path to the
+	// file containing the admin account's password.
+	envAdminPasswordFile = "AEGIS_ADMIN_PASSWORD_FILE"
+
+	// defaultAdminUsername is the admin username used when the environment
+	// does not override it.
+	defaultAdminUsername = "admin"
 
 	// defaultStalenessGrace is the default duration a machine remains displayed
 	// as CONNECTED after its last heartbeat, covering three consecutive beats of
@@ -139,6 +152,13 @@ type Config struct {
 	// TLS is the server TLS configuration shared by the HTTP and gRPC servers.
 	// It is nil when TLS is off.
 	TLS *tls.Config
+
+	// AdminUsername is the username of the admin account that may log in to
+	// the admin API.
+	AdminUsername string
+
+	// AdminPassword is the password of the admin account.
+	AdminPassword []byte
 }
 
 // Load reads the machine-related configuration from environment variables and
@@ -179,6 +199,16 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	adminPassword, err := parseAdminPassword(os.Getenv(envAdminPasswordFile))
+	if err != nil {
+		return nil, err
+	}
+
+	adminUsername := strings.TrimSpace(os.Getenv(envAdminUsername))
+	if adminUsername == "" {
+		adminUsername = defaultAdminUsername
+	}
+
 	discoveryEnabled, err := parseBool(envDiscoveryEnabled, os.Getenv(envDiscoveryEnabled), true)
 	if err != nil {
 		return nil, err
@@ -217,6 +247,8 @@ func Load() (*Config, error) {
 		DiscoveryChromePath:   strings.TrimSpace(os.Getenv(envDiscoveryChromePath)),
 		DiscoveryAllowPrivate: discoveryAllowPrivate,
 		TLS:                   tlsConfig,
+		AdminUsername:         adminUsername,
+		AdminPassword:         adminPassword,
 	}, nil
 }
 
@@ -271,6 +303,27 @@ func parseLabKey(path string) ([]byte, error) {
 	}
 
 	return key, nil
+}
+
+// parseAdminPassword reads the admin password from the file at the provided
+// path, trimming one trailing line ending.
+func parseAdminPassword(path string) ([]byte, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return nil, fmt.Errorf("%s is required", envAdminPasswordFile)
+	}
+
+	raw, err := os.ReadFile(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s: %w", envAdminPasswordFile, err)
+	}
+
+	password := bytes.TrimSuffix(bytes.TrimSuffix(raw, []byte("\n")), []byte("\r"))
+	if len(password) == 0 {
+		return nil, fmt.Errorf("invalid %s: the file is empty", envAdminPasswordFile)
+	}
+
+	return password, nil
 }
 
 // parseSessionTTL parses the session TTL environment variable, falling back to
