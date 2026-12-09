@@ -36,7 +36,8 @@ EXPOSE 8080 9090
 
 # Defaults; override at runtime. Secrets and the lab key must be mounted, not
 # baked into the image:
-#   AEGIS_LAB_KEY, AEGIS_SESSION_SECRET (required).
+#   AEGIS_LAB_KEY, AEGIS_SESSION_SECRET, AEGIS_ADMIN_PASSWORD_FILE (required).
+#   AEGIS_ADMIN_USERNAME defaults to admin.
 # TLS is required by default: mount the certificate and key, and set
 #   AEGIS_TLS_CERT, AEGIS_TLS_KEY. AEGIS_TLS_REQUIRED=false serves plaintext.
 # Whitelist resource discovery (optional; defaults shown):

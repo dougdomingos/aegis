@@ -90,6 +90,10 @@ The Orchestrator reads environment variables, documented in `.env.example`.
 `AEGIS_TLS_CERT` and `AEGIS_TLS_KEY` are the PEM certificate and key the REST and
 gRPC servers use. They are required unless `AEGIS_TLS_REQUIRED` is `false`
 (default `true`), which serves plain HTTP and gRPC.
+`AEGIS_ADMIN_PASSWORD_FILE` (required) holds the password of the admin user
+(`AEGIS_ADMIN_USERNAME`, default `admin`). Log in at `POST /auth/login` and send
+the returned token as `Authorization: Bearer <token>`. Only `/health`,
+`/metrics`, the login and the Sentinel routes work without it.
 
 ### Sentinel configuration
 
