@@ -52,6 +52,7 @@ func (handler *PolicyHandler) RegisterRoutes(r chi.Router) {
 //	@Param body body schemas.CreatePolicySchema true "Policy"
 //	@Success 201 {object} schemas.PolicyOutputSchema
 //	@Failure 400,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies [post]
 func (handler *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var payload schemas.CreatePolicySchema
@@ -80,6 +81,7 @@ func (handler *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 //	@Tags Policies
 //	@ID listPolicies
 //	@Success 200 {array} schemas.PolicyOutputSchema
+//	@Security BearerAuth
 //	@Router /policies [get]
 func (handler *PolicyHandler) List(w http.ResponseWriter, r *http.Request) {
 	policies, err := handler.service.ListPolicies(r.Context())
@@ -103,6 +105,7 @@ func (handler *PolicyHandler) List(w http.ResponseWriter, r *http.Request) {
 //	@Param policyID path int true "Policy ID"
 //	@Success 200 {object} schemas.PolicyOutputSchema
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID} [get]
 func (handler *PolicyHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePolicyID(w, r, "id")
@@ -135,6 +138,7 @@ func (handler *PolicyHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 //	@Param body body schemas.UpdatePolicySchema true "Policy"
 //	@Success 200 {object} schemas.PolicyOutputSchema
 //	@Failure 400,404,409 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID} [patch]
 func (handler *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePolicyID(w, r, "id")
@@ -171,6 +175,7 @@ func (handler *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 //	@Param policyID path int true "Policy ID"
 //	@Success 204
 //	@Failure 400,404 {object} utils.ErrorResponse
+//	@Security BearerAuth
 //	@Router /policies/{policyID} [delete]
 func (handler *PolicyHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePolicyID(w, r, "id")

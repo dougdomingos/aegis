@@ -61,6 +61,9 @@ func envOrDefault(name, fallback string) string {
 //	@title Aegis - Orchestrator Admin API
 //	@version v0.1.0
 //	@servers.url https://localhost:8080
+//	@securityDefinitions.apikey BearerAuth
+//	@in header
+//	@name Authorization
 func main() {
 	serverAddress := envOrDefault(envServerAddress, defaultServerAddress)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
