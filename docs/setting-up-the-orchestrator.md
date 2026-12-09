@@ -3,10 +3,6 @@
 This guide starts the Orchestrator and Prometheus with Docker Compose. The
 Orchestrator serves its API and Sentinel updates over TLS.
 
-> **TLS needs the first release after 0.2.0.** Version 0.2.0 has no TLS. It
-> ignores the `AEGIS_TLS_*` variables and serves plain HTTP. The image tag below
-> is `0.2.0`: use the first release with TLS instead.
-
 ## 1. Check what you need
 
 - Docker with Docker Compose 2.23.1 or newer (`docker compose version`)
@@ -130,7 +126,7 @@ these from `~/aegis`:
 
 ```bash
 cd ~/aegis
-docker run --rm --entrypoint id dougdomingos/aegis-orchestrator:0.2.0 aegis
+docker run --rm --entrypoint id dougdomingos/aegis-orchestrator:0.3.0 aegis
 sudo chown UID:GID secrets/tls/server.key
 ```
 
@@ -146,7 +142,7 @@ name: aegis
 
 services:
   orchestrator:
-    image: dougdomingos/aegis-orchestrator:0.2.0 # TLS needs the first release after 0.2.0
+    image: dougdomingos/aegis-orchestrator:0.3.0
     init: true
     restart: unless-stopped
     environment:

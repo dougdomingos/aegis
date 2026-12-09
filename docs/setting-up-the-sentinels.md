@@ -5,11 +5,6 @@ Orchestrator. Repeat this guide on every machine.
 
 First, follow [Setting Up the Orchestrator](setting-up-the-orchestrator.md).
 
-> **TLS needs the first release after 0.2.0.** Version 0.2.0 has no TLS and
-> rejects the `tls_ca_path`, `tls_server_name` and `allow_insecure` keys. The
-> installer link in step 5 names `v0.2.0`: use the first release with TLS
-> instead.
-
 ## 1. Check what you need
 
 - A 64-bit Intel or AMD Linux machine with systemd, and administrator (`sudo`) access
@@ -83,7 +78,7 @@ machines have it.
 Download the installer and read it before running it:
 
 ```bash
-curl -fLO https://github.com/dougdomingos/aegis/releases/download/v0.2.0/install.sh
+curl -fLO https://github.com/dougdomingos/aegis/releases/download/v0.3.0/install.sh
 less install.sh
 sudo bash install.sh
 ```
