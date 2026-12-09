@@ -54,6 +54,18 @@ const (
 	// defaults to true.
 	envTLSRequired = "AEGIS_TLS_REQUIRED"
 
+	// envAdminUsername is the environment variable holding the username of the
+	// admin account that may log in to the admin API.
+	envAdminUsername = "AEGIS_ADMIN_USERNAME"
+
+	// envAdminPassword is the environment variable holding the admin
+	// account's password.
+	envAdminPassword = "AEGIS_ADMIN_PASSWORD"
+
+	// defaultAdminUsername is the admin username used when the environment
+	// does not override it.
+	defaultAdminUsername = "admin"
+
 	// defaultStalenessGrace is the default duration a machine remains displayed
 	// as CONNECTED after its last heartbeat, covering three consecutive beats of
 	// the default Sentinel heartbeat interval.
@@ -139,6 +151,13 @@ type Config struct {
 	// TLS is the server TLS configuration shared by the HTTP and gRPC servers.
 	// It is nil when TLS is off.
 	TLS *tls.Config
+
+	// AdminUsername is the username of the admin account that may log in to
+	// the admin API.
+	AdminUsername string
+
+	// AdminPassword is the password of the admin account.
+	AdminPassword []byte
 }
 
 // Load reads the machine-related configuration from environment variables and
@@ -179,6 +198,16 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	adminPassword := os.Getenv(envAdminPassword)
+	if strings.TrimSpace(adminPassword) == "" {
+		return nil, fmt.Errorf("%s is required", envAdminPassword)
+	}
+
+	adminUsername := strings.TrimSpace(os.Getenv(envAdminUsername))
+	if adminUsername == "" {
+		adminUsername = defaultAdminUsername
+	}
+
 	discoveryEnabled, err := parseBool(envDiscoveryEnabled, os.Getenv(envDiscoveryEnabled), true)
 	if err != nil {
 		return nil, err
@@ -217,6 +246,8 @@ func Load() (*Config, error) {
 		DiscoveryChromePath:   strings.TrimSpace(os.Getenv(envDiscoveryChromePath)),
 		DiscoveryAllowPrivate: discoveryAllowPrivate,
 		TLS:                   tlsConfig,
+		AdminUsername:         adminUsername,
+		AdminPassword:         []byte(adminPassword),
 	}, nil
 }
 

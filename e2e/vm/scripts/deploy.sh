@@ -8,6 +8,7 @@ log "Building binaries"
 	CGO_ENABLED=0 go build -buildvcs=false -o "$STATE_DIR/aegis-sentinel" ./cmd/sentinel)
 
 (umask 077; openssl rand -hex 32 >"$STATE_DIR/lab.key")
+(umask 077; openssl rand -hex 16 >"$STATE_DIR/admin.password")
 session_secret="$(openssl rand -hex 32)"
 
 # The DoH certificate is self-signed, valid for the services VM address only.
@@ -42,7 +43,7 @@ for file in "$STATE_DIR/aegis-orchestrator" "$STATE_DIR/lab.key" \
 	"$TEMPLATES/machines.csv" "$TEMPLATES/aegis-orchestrator.service"; do
 	vm_scp "$ORCHESTRATOR_IP" "$file" "$(basename "$file")"
 done
-vm_ssh "$ORCHESTRATOR_IP" "sudo SESSION_SECRET=$session_secret bash -es" <<'REMOTE'
+vm_ssh "$ORCHESTRATOR_IP" "sudo SESSION_SECRET=$session_secret ADMIN_PASSWORD=$(cat "$STATE_DIR/admin.password") bash -es" <<'REMOTE'
 mkdir -p /etc/aegis /var/lib/aegis
 install -m 755 aegis-orchestrator /usr/local/bin/
 install -m 600 lab.key /etc/aegis/lab.key
@@ -54,6 +55,7 @@ AEGIS_DB=/var/lib/aegis/aegis.db
 AEGIS_GRPC_ADDR=:9090
 AEGIS_STALENESS_GRACE=15s
 AEGIS_TLS_REQUIRED=false
+AEGIS_ADMIN_PASSWORD=$ADMIN_PASSWORD
 ENV
 )
 rm -f lab.key
@@ -61,10 +63,13 @@ systemctl daemon-reload
 systemctl enable --now aegis-orchestrator
 # The machines registry is imported through the API once it is serving.
 for _ in $(seq 30); do
-	curl -fsS -o /dev/null http://127.0.0.1:8080/machines && break
+	curl -fsS -o /dev/null http://127.0.0.1:8080/health && break
 	sleep 1
 done
-curl -fsS -H 'Content-Type: text/csv' --data-binary @machines.csv \
+token="$(curl -fsS -H 'Content-Type: application/json' \
+	-d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" \
+	http://127.0.0.1:8080/auth/login | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+curl -fsS -H 'Content-Type: text/csv' -H "Authorization: Bearer $token" --data-binary @machines.csv \
 	http://127.0.0.1:8080/machines/import
 rm -f machines.csv
 touch /etc/cloud/cloud-init.disabled

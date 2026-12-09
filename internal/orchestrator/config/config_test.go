@@ -20,13 +20,21 @@ const validLabKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 // labKeyFile is the contents of a valid lab key file.
 const labKeyFile = validLabKey + "\n"
 
+// adminPassword is the admin password TestMain writes for every test.
+const adminPassword = "correct-horse-battery"
+
 // TestMain keeps the tests on plaintext by turning TLS off for the whole
 // package, and clears any ambient certificate paths so the environment of the
 // machine cannot leak into the tests. The TLS tests override them with t.Setenv.
+// It also sets a valid AEGIS_ADMIN_PASSWORD, which the admin tests override
+// the same way.
 func TestMain(m *testing.M) {
 	os.Setenv("AEGIS_TLS_REQUIRED", "false")
 	os.Unsetenv("AEGIS_TLS_CERT")
 	os.Unsetenv("AEGIS_TLS_KEY")
+	os.Unsetenv("AEGIS_ADMIN_USERNAME")
+	os.Setenv("AEGIS_ADMIN_PASSWORD", adminPassword)
+
 	os.Exit(m.Run())
 }
 
@@ -503,6 +511,61 @@ func TestConfig_Load_WithInvalidTLSRequired_ReturnsError(t *testing.T) {
 
 	if _, err := config.Load(); err == nil {
 		t.Errorf("expected an error for AEGIS_TLS_REQUIRED=maybe, got nil")
+	}
+}
+
+func TestConfig_Load_WithoutAdminUsername_DefaultsToAdmin(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+
+	cfg, err := config.Load()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if cfg.AdminUsername != "admin" {
+		t.Errorf("expected admin username %q, got %q", "admin", cfg.AdminUsername)
+	}
+	if string(cfg.AdminPassword) != adminPassword {
+		t.Errorf("expected the admin password from the environment, got %q", cfg.AdminPassword)
+	}
+}
+
+func TestConfig_Load_WithAdminUsername_ReturnsConfiguredUsername(t *testing.T) {
+	t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+	t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+	t.Setenv("AEGIS_ADMIN_USERNAME", "  lab-admin ")
+
+	cfg, err := config.Load()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if cfg.AdminUsername != "lab-admin" {
+		t.Errorf("expected admin username %q, got %q", "lab-admin", cfg.AdminUsername)
+	}
+}
+
+func TestConfig_Load_WithoutAdminPassword_ReturnsError(t *testing.T) {
+	cases := map[string]struct {
+		value string
+	}{
+		"empty":           {value: ""},
+		"whitespace only": {value: "   "},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AEGIS_LAB_KEY", writeTempFile(t, labKeyFile))
+			t.Setenv("AEGIS_SESSION_SECRET", "sign-secret")
+			t.Setenv("AEGIS_ADMIN_PASSWORD", tc.value)
+
+			_, err := config.Load()
+
+			if err == nil || !strings.Contains(err.Error(), "AEGIS_ADMIN_PASSWORD is required") {
+				t.Errorf("expected an AEGIS_ADMIN_PASSWORD is required error, got: %v", err)
+			}
+		})
 	}
 }
 

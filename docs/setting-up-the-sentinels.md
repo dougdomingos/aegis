@@ -39,7 +39,7 @@ ip -4 route get 8.8.8.8
 
 The Orchestrator only accepts machines it knows. Add this machine's address to
 `machines.csv` and import it, as shown in
-[Add machines](setting-up-the-orchestrator.md#6-add-machines).
+[Add machines](setting-up-the-orchestrator.md#7-add-machines).
 
 ## 3. Copy the lab key
 
@@ -129,10 +129,13 @@ sudo journalctl -u aegis-sentinel -n 30 --no-pager
 Look for `machine authenticated` and `propagation connected`.
 
 On the Orchestrator host, this should show the machine as `CONNECTED`. Use the
-`ca.pem` generated there, for example `~/aegis/secrets/tls/ca.pem`:
+`ca.pem` generated there, for example `~/aegis/secrets/tls/ca.pem`, and the
+admin token from
+[Log in](setting-up-the-orchestrator.md#6-log-in):
 
 ```bash
-curl --cacert ~/aegis/secrets/tls/ca.pem https://192.168.1.10:8080/machines/
+curl --cacert ~/aegis/secrets/tls/ca.pem -H "Authorization: Bearer $TOKEN" \
+  https://192.168.1.10:8080/machines/
 ```
 
 **Do not continue until both checks pass.**

@@ -49,8 +49,11 @@ type Runtime struct {
 // NewRuntime builds the HTTP router and the propagation service that shares
 // the same stores and notifier.
 func NewRuntime(db *sql.DB, cfg *config.Config, logger *slog.Logger) (*Runtime, error) {
+	authService := service.NewAuthService(cfg.AdminUsername, cfg.AdminPassword, cfg.SessionSecret, cfg.SessionTTL, time.Now)
+
 	router := chi.NewRouter()
 	router.Use(middleware.Logger)
+	router.Use(middleware.Authenticate(authService))
 
 	machineStore := store.NewMachineStore(db)
 	policyStore := store.NewPolicyStore(db)
@@ -102,6 +105,7 @@ func NewRuntime(db *sql.DB, cfg *config.Config, logger *slog.Logger) (*Runtime, 
 
 	registerHandlers(router,
 		handler.NewHealthHandler(),
+		handler.NewAuthHandler(authService),
 		handler.NewMetricsHandler(propagationMetrics.Handler()),
 		handler.NewGroupHandler(service.NewGroupService(
 			groupStore, machineStore, policyStore, ruleStore, propagationStore, propagationService, cfg.StalenessGrace, time.Now)),
