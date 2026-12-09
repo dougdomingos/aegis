@@ -104,7 +104,7 @@ Public list: `GET /health`, `GET /metrics`, `POST /auth/login`, `POST /machines/
 
 - `.env.example`, `README.md`, `packaging/orchestrator/Dockerfile` comment block: the two new variables.
 - `docs/setting-up-the-orchestrator.md`:
-  - create `secrets/admin.password` and mount it read-only;
+  - generate `AEGIS_ADMIN_PASSWORD` into `.env`, beside the session secret, and pass it to the container;
   - a "Log in" step with `curl`;
   - every admin `curl` sends `-H "Authorization: Bearer $TOKEN"`.
 - `docs/setting-up-the-sentinels.md`: its `curl .../machines/` check sends the token.
