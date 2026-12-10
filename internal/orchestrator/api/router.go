@@ -44,6 +44,9 @@ type Runtime struct {
 	// Discovery is the whitelist resource discovery service, or nil when
 	// discovery is disabled or Chromium is unavailable.
 	Discovery *service.DiscoveryService
+
+	// Metrics records the propagation and process metrics served on /metrics.
+	Metrics *metrics.PropagationMetrics
 }
 
 // NewRuntime builds the HTTP router and the propagation service that shares
@@ -115,7 +118,7 @@ func NewRuntime(db *sql.DB, cfg *config.Config, logger *slog.Logger) (*Runtime, 
 		handler.NewMachineHandler(machineService),
 	)
 
-	return &Runtime{HTTP: router, Propagation: propagationService, Discovery: discoveryService}, nil
+	return &Runtime{HTTP: router, Propagation: propagationService, Discovery: discoveryService, Metrics: propagationMetrics}, nil
 }
 
 // NewRouter builds the shared HTTP router over the provided database and

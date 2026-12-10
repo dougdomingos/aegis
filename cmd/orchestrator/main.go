@@ -114,7 +114,9 @@ func main() {
 	}
 
 	grpcServer := grpc.NewServer(grpcOptions...)
-	pb.RegisterPropagationServer(grpcServer, grpcserver.NewPropagationServer(runtime.Propagation, cfg.SessionSecret, logger))
+	propagationServer := grpcserver.NewPropagationServer(runtime.Propagation, cfg.SessionSecret, logger)
+	propagationServer.SetMetrics(runtime.Metrics)
+	pb.RegisterPropagationServer(grpcServer, propagationServer)
 
 	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
 	if err != nil {

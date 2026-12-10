@@ -794,7 +794,8 @@ paths:
               schema:
                 type: string
           description: aegis_propagation_duration_seconds{group,status} histogram;
-            aegis_propagations_total{group,status} counter
+            aegis_propagations_total{group,status} counter; aegis_propagation_package_size_bytes
+            histogram; process_* CPU and memory
       summary: Prometheus metrics
       tags:
       - Metrics

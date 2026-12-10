@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -20,12 +21,18 @@ var observedStatuses = map[string]bool{"acked": true, "nacked": true}
 // sub-second acknowledgements up to the propagation send timeout.
 var durationBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
 
-// PropagationMetrics records propagation outcomes and acknowledgement latency
-// per group, and serves them through its own Prometheus registry.
+// packageSizeBuckets are the histogram upper bounds in bytes, growing by a
+// factor of four from 256 B up to 16 MiB, past the gRPC message size limit.
+var packageSizeBuckets = prometheus.ExponentialBuckets(256, 4, 9)
+
+// PropagationMetrics records propagation outcomes, acknowledgement latency
+// and package sizes, along with the process CPU and memory usage, and serves
+// them through its own Prometheus registry.
 type PropagationMetrics struct {
-	registry *prometheus.Registry
-	duration *prometheus.HistogramVec
-	total    *prometheus.CounterVec
+	registry    *prometheus.Registry
+	duration    *prometheus.HistogramVec
+	total       *prometheus.CounterVec
+	packageSize prometheus.Histogram
 }
 
 // NewPropagationMetrics creates a PropagationMetrics with its instruments
@@ -44,9 +51,20 @@ func NewPropagationMetrics() *PropagationMetrics {
 		Help: "Package propagation outcomes, by group and status.",
 	}, []string{"group", "status"})
 
-	registry.MustRegister(duration, total)
+	packageSize := prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "aegis_propagation_package_size_bytes",
+		Help:    "Wire size of the package propagations sent to the Sentinels.",
+		Buckets: packageSizeBuckets,
+	})
 
-	return &PropagationMetrics{registry: registry, duration: duration, total: total}
+	registry.MustRegister(
+		duration,
+		total,
+		packageSize,
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+
+	return &PropagationMetrics{registry: registry, duration: duration, total: total, packageSize: packageSize}
 }
 
 // RecordPropagation counts one propagation outcome for the group. The latency
@@ -57,6 +75,12 @@ func (m *PropagationMetrics) RecordPropagation(group, status string, latency tim
 	if observedStatuses[status] {
 		m.duration.WithLabelValues(group, status).Observe(latency.Seconds())
 	}
+}
+
+// RecordPackageSize observes the wire size, in bytes, of one package sent to a
+// Sentinel.
+func (m *PropagationMetrics) RecordPackageSize(bytes int) {
+	m.packageSize.Observe(float64(bytes))
 }
 
 // Handler returns the HTTP handler that serves the registry in the Prometheus

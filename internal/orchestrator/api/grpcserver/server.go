@@ -29,6 +29,12 @@ type propagationController interface {
 	Acknowledge(ctx context.Context, machineID int64, ack propagation.Ack)
 }
 
+// packageSizeRecorder declares the metrics operation the gRPC stream consumes
+// to report the wire size of each package it sends.
+type packageSizeRecorder interface {
+	RecordPackageSize(bytes int)
+}
+
 // PropagationServer implements the pb.PropagationServer contract,
 // authenticating each stream with a session token before registering its
 // sender with the propagation controller.
@@ -37,6 +43,7 @@ type PropagationServer struct {
 	service       propagationController
 	sessionSecret string
 	logger        *slog.Logger
+	metrics       packageSizeRecorder
 }
 
 // NewPropagationServer creates a new PropagationServer instance. A nil logger
@@ -51,6 +58,12 @@ func NewPropagationServer(service propagationController, sessionSecret string, l
 		sessionSecret: sessionSecret,
 		logger:        logger,
 	}
+}
+
+// SetMetrics attaches the recorder of package sizes. A nil value, the default,
+// disables recording.
+func (server *PropagationServer) SetMetrics(metrics packageSizeRecorder) {
+	server.metrics = metrics
 }
 
 // Connect serves one Sentinel propagation stream: it authenticates the session
@@ -70,7 +83,7 @@ func (server *PropagationServer) Connect(stream pb.Propagation_ConnectServer) er
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 
-	sender := newStreamSender(stream, cancel)
+	sender := newStreamSender(stream, cancel, server.metrics)
 
 	connID, err := server.service.Register(ctx, machineID, sender)
 	if err != nil {

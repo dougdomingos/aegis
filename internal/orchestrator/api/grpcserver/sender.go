@@ -8,6 +8,7 @@ import (
 
 	"dougdomingos.com/aegis/internal/common/propagation"
 	"dougdomingos.com/aegis/pkg/pb"
+	"google.golang.org/protobuf/proto"
 )
 
 // errStreamWedged reports a sender whose stream was abandoned after a send
@@ -24,15 +25,17 @@ var errStreamWedged = errors.New("propagation stream wedged")
 // ever writes to the same stream. The in-flight write is left to unwind on
 // its own behind the dead flag.
 type streamSender struct {
-	stream pb.Propagation_ConnectServer
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	dead   bool
+	stream  pb.Propagation_ConnectServer
+	mu      sync.Mutex
+	cancel  context.CancelFunc
+	dead    bool
+	metrics packageSizeRecorder
 }
 
 // newStreamSender builds a sender over the provided stream and cancel func.
-func newStreamSender(stream pb.Propagation_ConnectServer, cancel context.CancelFunc) *streamSender {
-	return &streamSender{stream: stream, cancel: cancel}
+// A nil metrics recorder disables package size recording.
+func newStreamSender(stream pb.Propagation_ConnectServer, cancel context.CancelFunc, metrics packageSizeRecorder) *streamSender {
+	return &streamSender{stream: stream, cancel: cancel, metrics: metrics}
 }
 
 // Send converts and delivers one message over the stream, honouring the
@@ -65,6 +68,8 @@ func (sender *streamSender) Send(ctx context.Context, message propagation.Messag
 			return err
 		}
 
+		sender.recordSize(message.Kind, protoMessage)
+
 		return nil
 	case <-ctx.Done():
 		// A send completing in the same instant as the deadline is not a
@@ -76,6 +81,8 @@ func (sender *streamSender) Send(ctx context.Context, message propagation.Messag
 				return err
 			}
 
+			sender.recordSize(message.Kind, protoMessage)
+
 			return nil
 		default:
 		}
@@ -83,6 +90,16 @@ func (sender *streamSender) Send(ctx context.Context, message propagation.Messag
 		sender.abandon()
 		return fmt.Errorf("propagation send did not complete: %w", ctx.Err())
 	}
+}
+
+// recordSize reports the wire size of a sent package to the metrics recorder.
+// Revokes and senders without a recorder are skipped.
+func (sender *streamSender) recordSize(kind propagation.Kind, protoMessage *pb.ServerMessage) {
+	if sender.metrics == nil || kind != propagation.KindPackage {
+		return
+	}
+
+	sender.metrics.RecordPackageSize(proto.Size(protoMessage))
 }
 
 // abandon marks the sender dead and cancels the stream context. It must be

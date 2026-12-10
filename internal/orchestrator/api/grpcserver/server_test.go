@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -337,6 +338,62 @@ func TestPropagationServer_Sender_WhenStreamStalls_TimesOutAndRefusesFurtherSend
 }
 
 // ============================================================================
+// Package size metrics
+// ============================================================================
+
+func TestPropagationServer_Sender_WithPackage_RecordsWireSize(t *testing.T) {
+	harness := newGRPCHarness(t)
+	harness.controller.SnapshotMessage = revokeMessage(42)
+	stream := harness.connect(t, harness.token(t, 42))
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("Recv() = %v, want the revoke snapshot", err)
+	}
+	sender, exists := harness.controller.senderFor(42)
+	if !exists {
+		t.Fatal("expected a sender registered for machine 42")
+	}
+
+	err := sender.Send(context.Background(), packageMessage(42))
+
+	if err != nil {
+		t.Fatalf("Send() = %v, want nil", err)
+	}
+	received, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("Recv() = %v, want the package", err)
+	}
+	sizes := harness.sizes.recorded()
+	if len(sizes) != 1 {
+		t.Fatalf("recorded sizes = %v, want exactly one", sizes)
+	}
+	if want := proto.Size(received); sizes[0] != want {
+		t.Errorf("recorded size = %d, want the wire size %d", sizes[0], want)
+	}
+}
+
+func TestPropagationServer_Sender_WithRevoke_SkipsRecording(t *testing.T) {
+	harness := newGRPCHarness(t)
+	harness.controller.SnapshotMessage = revokeMessage(42)
+	stream := harness.connect(t, harness.token(t, 42))
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("Recv() = %v, want the revoke snapshot", err)
+	}
+	sender, exists := harness.controller.senderFor(42)
+	if !exists {
+		t.Fatal("expected a sender registered for machine 42")
+	}
+
+	err := sender.Send(context.Background(), revokeMessage(42))
+
+	if err != nil {
+		t.Fatalf("Send() = %v, want nil", err)
+	}
+	if sizes := harness.sizes.recorded(); len(sizes) != 0 {
+		t.Errorf("recorded sizes = %v, want none for revokes", sizes)
+	}
+}
+
+// ============================================================================
 // Harness
 // ============================================================================
 
@@ -433,10 +490,33 @@ func (mock *mockController) senderFor(machineID int64) (propagation.MessageSende
 	return sender, exists
 }
 
-// grpcHarness runs the propagation server over bufconn with a mock controller
-// and a real gRPC client.
+// mockSizeRecorder implements the consumer-owned packageSizeRecorder contract,
+// keeping every recorded package size.
+type mockSizeRecorder struct {
+	mu    sync.Mutex
+	sizes []int
+}
+
+func (mock *mockSizeRecorder) RecordPackageSize(bytes int) {
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+
+	mock.sizes = append(mock.sizes, bytes)
+}
+
+// recorded returns a copy of the package sizes recorded so far.
+func (mock *mockSizeRecorder) recorded() []int {
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+
+	return append([]int{}, mock.sizes...)
+}
+
+// grpcHarness runs the propagation server over bufconn with a mock controller,
+// a mock package size recorder and a real gRPC client.
 type grpcHarness struct {
 	controller *mockController
+	sizes      *mockSizeRecorder
 	client     pb.PropagationClient
 }
 
@@ -445,12 +525,15 @@ func newGRPCHarness(t *testing.T) *grpcHarness {
 
 	listener := bufconn.Listen(bufSize)
 	controller := newMockController()
+	sizes := &mockSizeRecorder{}
 
 	grpcServer := grpc.NewServer(
 		grpc.MaxRecvMsgSize(bufSize),
 		grpc.MaxSendMsgSize(bufSize),
 	)
-	pb.RegisterPropagationServer(grpcServer, grpcserver.NewPropagationServer(controller, sessionSecret, nil))
+	server := grpcserver.NewPropagationServer(controller, sessionSecret, nil)
+	server.SetMetrics(sizes)
+	pb.RegisterPropagationServer(grpcServer, server)
 
 	go func() {
 		if err := grpcServer.Serve(listener); err != nil {
@@ -478,7 +561,7 @@ func newGRPCHarness(t *testing.T) *grpcHarness {
 		grpcServer.Stop()
 	})
 
-	return &grpcHarness{controller: controller, client: pb.NewPropagationClient(conn)}
+	return &grpcHarness{controller: controller, sizes: sizes, client: pb.NewPropagationClient(conn)}
 }
 
 // token signs a session token for the machine ID with the harness secret.
@@ -633,4 +716,14 @@ func (fake *fakeConnectStream) releaseSend() {
 // endRecv ends the receive loop.
 func (fake *fakeConnectStream) endRecv() {
 	fake.endOnce.Do(func() { close(fake.end) })
+}
+
+// revokeMessage builds a revoke message for the machine.
+func revokeMessage(machineID int64) propagation.Message {
+	return propagation.Message{
+		Epoch:     "epoch-abc",
+		Sequence:  1,
+		MachineID: machineID,
+		Kind:      propagation.KindRevoke,
+	}
 }

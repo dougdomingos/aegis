@@ -41,6 +41,26 @@ func TestPropagationMetrics_RecordPropagation_WithFailedStatus_IncrementsOnlyCou
 	}
 }
 
+func TestPropagationMetrics_RecordPackageSize_WithSize_ObservesHistogram(t *testing.T) {
+	m := metrics.NewPropagationMetrics()
+
+	m.RecordPackageSize(2048)
+
+	body := scrape(t, m)
+	assertContains(t, body, `aegis_propagation_package_size_bytes_count 1`)
+	assertContains(t, body, `aegis_propagation_package_size_bytes_sum 2048`)
+}
+
+func TestPropagationMetrics_Handler_AfterCreation_ExposesProcessMetrics(t *testing.T) {
+	m := metrics.NewPropagationMetrics()
+
+	body := scrape(t, m)
+
+	for _, name := range []string{"process_cpu_seconds_total", "process_resident_memory_bytes"} {
+		assertContains(t, body, name)
+	}
+}
+
 func TestPropagationMetrics_Handler_AfterRecording_ExposesSeriesPerGroup(t *testing.T) {
 	m := metrics.NewPropagationMetrics()
 
