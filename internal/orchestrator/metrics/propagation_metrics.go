@@ -11,8 +11,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// statusAcked is the only status whose latency is observed by the histogram.
-const statusAcked = "acked"
+// observedStatuses are the statuses whose latency is observed by the
+// histogram: both carry a real acknowledgement time, while a failed send
+// carries none.
+var observedStatuses = map[string]bool{"acked": true, "nacked": true}
 
 // durationBuckets are the histogram upper bounds in seconds, spread around
 // sub-second acknowledgements up to the propagation send timeout.
@@ -33,9 +35,9 @@ func NewPropagationMetrics() *PropagationMetrics {
 
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "aegis_propagation_duration_seconds",
-		Help:    "Time between sending a package propagation and its acknowledgement, by group.",
+		Help:    "Time between sending a package propagation and its acknowledgement, by group and status.",
 		Buckets: durationBuckets,
-	}, []string{"group"})
+	}, []string{"group", "status"})
 
 	total := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "aegis_propagations_total",
@@ -48,12 +50,12 @@ func NewPropagationMetrics() *PropagationMetrics {
 }
 
 // RecordPropagation counts one propagation outcome for the group. The latency
-// is observed only for acknowledged propagations and ignored otherwise.
+// is observed only for acked and nacked propagations and ignored otherwise.
 func (m *PropagationMetrics) RecordPropagation(group, status string, latency time.Duration) {
 	m.total.WithLabelValues(group, status).Inc()
 
-	if status == statusAcked {
-		m.duration.WithLabelValues(group).Observe(latency.Seconds())
+	if observedStatuses[status] {
+		m.duration.WithLabelValues(group, status).Observe(latency.Seconds())
 	}
 }
 

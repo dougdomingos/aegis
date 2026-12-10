@@ -15,8 +15,18 @@ func TestPropagationMetrics_RecordPropagation_WithAckedStatus_ObservesHistogramA
 	m.RecordPropagation("LCC1", "acked", 120*time.Millisecond)
 
 	body := scrape(t, m)
-	assertContains(t, body, `aegis_propagation_duration_seconds_count{group="LCC1"} 1`)
+	assertContains(t, body, `aegis_propagation_duration_seconds_count{group="LCC1",status="acked"} 1`)
 	assertContains(t, body, `aegis_propagations_total{group="LCC1",status="acked"} 1`)
+}
+
+func TestPropagationMetrics_RecordPropagation_WithNackedStatus_ObservesHistogramAndCounter(t *testing.T) {
+	m := metrics.NewPropagationMetrics()
+
+	m.RecordPropagation("LCC1", "nacked", 80*time.Millisecond)
+
+	body := scrape(t, m)
+	assertContains(t, body, `aegis_propagation_duration_seconds_count{group="LCC1",status="nacked"} 1`)
+	assertContains(t, body, `aegis_propagations_total{group="LCC1",status="nacked"} 1`)
 }
 
 func TestPropagationMetrics_RecordPropagation_WithFailedStatus_IncrementsOnlyCounter(t *testing.T) {
@@ -26,7 +36,7 @@ func TestPropagationMetrics_RecordPropagation_WithFailedStatus_IncrementsOnlyCou
 
 	body := scrape(t, m)
 	assertContains(t, body, `aegis_propagations_total{group="LCC1",status="failed"} 1`)
-	if strings.Contains(body, `aegis_propagation_duration_seconds_count{group="LCC1"}`) {
+	if strings.Contains(body, `aegis_propagation_duration_seconds_count{group="LCC1",status="failed"}`) {
 		t.Errorf("expected no histogram observation for a failed propagation, got:\n%s", body)
 	}
 }

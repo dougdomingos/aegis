@@ -29,7 +29,7 @@ func (handler *MetricsHandler) RegisterRoutes(r chi.Router) {
 //	@Tags Metrics
 //	@ID getMetrics
 //	@Produce plain
-//	@Success 200 {string} string "aegis_propagation_duration_seconds{group} histogram; aegis_propagations_total{group,status} counter"
+//	@Success 200 {string} string "aegis_propagation_duration_seconds{group,status} histogram; aegis_propagations_total{group,status} counter"
 //	@Router /metrics [get]
 func (handler *MetricsHandler) Scrape(w http.ResponseWriter, r *http.Request) {
 	handler.exposition.ServeHTTP(w, r)

@@ -793,8 +793,8 @@ paths:
             text/plain:
               schema:
                 type: string
-          description: aegis_propagation_duration_seconds{group} histogram; aegis_propagations_total{group,status}
-            counter
+          description: aegis_propagation_duration_seconds{group,status} histogram;
+            aegis_propagations_total{group,status} counter
       summary: Prometheus metrics
       tags:
       - Metrics
