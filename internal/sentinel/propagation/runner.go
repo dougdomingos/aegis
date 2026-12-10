@@ -67,8 +67,8 @@ type Runner struct {
 }
 
 // New builds a propagation Runner. A nil logger discards every record. A nil
-// filter means filtering is disabled: every message is rejected, since it
-// cannot be enforced.
+// filter means filtering is disabled: every valid message is persisted and
+// acknowledged without being enforced.
 func New(store StateStore, connector Connector, renewer SessionRenewer, filter filtering.Filter, essentials Essentials, logger *slog.Logger) *Runner {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))

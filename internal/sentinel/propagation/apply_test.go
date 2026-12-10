@@ -295,7 +295,7 @@ func TestRunner_Apply_WithFilterApplyFailure_NacksAndKeepsPreviousState(t *testi
 	}
 }
 
-func TestRunner_Apply_WithNilFilter_NacksWithFilteringDisabled(t *testing.T) {
+func TestRunner_Apply_WithNilFilter_PersistsAndAcksWithoutFiltering(t *testing.T) {
 	store := newRecordingStateStore()
 	store.setLoadState(applyBaseline())
 
@@ -305,11 +305,11 @@ func TestRunner_Apply_WithNilFilter_NacksWithFilteringDisabled(t *testing.T) {
 	harness.stream.push(applyPackage(3))
 	ack := waitForAck(t, harness.stream.acks, "acknowledgement")
 
-	if ack.Status != propagation.AckNacked || ack.Reason != "filtering disabled" {
-		t.Errorf("ack = %+v, want NACKED with reason %q", ack, "filtering disabled")
+	if ack.Status != propagation.AckAcked {
+		t.Errorf("ack = %+v, want ACKED", ack)
 	}
-	if store.saves() != 0 {
-		t.Errorf("Save calls = %d, want 0", store.saves())
+	if store.saves() != 1 {
+		t.Errorf("Save calls = %d, want 1", store.saves())
 	}
 }
 

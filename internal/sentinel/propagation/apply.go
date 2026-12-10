@@ -102,14 +102,15 @@ func (runner *Runner) apply(session *daemon.Session, state State, message *propa
 		return nack("unknown message kind")
 	}
 
-	if runner.filter == nil {
-		return nack("filtering disabled")
-	}
-
+	// With filtering disabled, a valid message is persisted and acknowledged
+	// without being enforced, so propagation latency can be measured on a
+	// host with no filtering installed.
 	var filterErr error
-	if message.Kind == propagation.KindRevoke {
+	switch {
+	case runner.filter == nil:
+	case message.Kind == propagation.KindRevoke:
 		filterErr = runner.filter.Clear()
-	} else {
+	default:
 		filterErr = runner.filter.Apply(runner.snapshotFor(next))
 	}
 

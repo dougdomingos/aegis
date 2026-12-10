@@ -132,8 +132,9 @@ Propagation is controlled by two optional fields:
 Local filtering is controlled by four more optional fields:
 
 - `filtering_enabled`: the string `"true"` or `"false"`. Defaults to `"true"`.
-  When `"false"`, the Sentinel rejects every propagated policy because it cannot
-  enforce it.
+  When `"false"`, the Sentinel acknowledges every valid propagated policy
+  without enforcing it, which allows measuring propagation latency on a host
+  with no filtering installed.
 - `dns_listen_address`: the `host:port` the embedded DNS server binds to.
   Defaults to `127.0.0.1:53`.
 - `dns_upstream_servers`: IP addresses of the upstream DNS servers the embedded

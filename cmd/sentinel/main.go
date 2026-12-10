@@ -124,6 +124,10 @@ func run() int {
 
 	heartbeats := heartbeat.New(cfg.HeartbeatInterval, orchestrator, orchestrator, logger)
 
+	if !cfg.FilteringEnabled {
+		logger.Warn("filtering is disabled; valid policies are acknowledged without being enforced")
+	}
+
 	if cfg.TLS == nil {
 		logger.Warn("TLS is disabled (allow_insecure is true); session tokens and rules travel in plaintext")
 	}
